@@ -1,0 +1,250 @@
+{
+  "_readme": "Input file for wp5_tool.py (AE2111-I WP5, main structural shell). Same conventions as wp4/design_space.json: SI units, keys starting with '_' are notes and are ignored, ranges are lists or {min, max, step}. Materials, fastener catalogue, safety factors, launch accelerations, solar array/RTG mass and the WP4 attachment mass are READ FROM WP4 (see 'wp4'), so they only live in one place. Values marked PLACEHOLDER must be replaced with your own WP1-3 numbers.",
+
+  "coordinate_system": {
+    "_note": "WP5 frame: z = shell axis = launch axis (positive away from the launch adapter), x and y lateral. WP4 frame (x = hinge, y = wall normal, z = in wall plane) is only used when reading the WP4 load cases; 'wp4.launch_axis_index' says which WP4 axis is the launch axis."
+  },
+
+  "wp4": {
+    "_note": "Paths are relative to this file. If the WP4 files are not found, the 'fallback' values are used and a warning is printed.",
+    "config_path": "../wp4/design_space.json",
+    "config_module": "../wp4/config.py",
+    "summary_path": "../wp4/results/summary.json",
+    "lug_material": "Al7075-T6",
+    "use_wp4_launch_loads": true,
+    "launch_axis_index": 2,
+    "_launch_note": "n_axial = max |accel_g[launch_axis_index]|, n_lateral = max |accel_g of the other two axes| over the WP4 load cases that use accel_g (LC1 launch cases).",
+    "fallback": {
+      "resultant_N": 2500.0,
+      "mass_per_fitting_kg": 0.135,
+      "n_fittings_per_unit": 1,
+      "system_mass_kg": 36.495,
+      "n_axial_g": 6.0,
+      "n_lateral_g": 2.5
+    }
+  },
+
+  "mission": {
+    "_note": "PLACEHOLDER (WP1)",
+    "name": "PLACEHOLDER mission",
+    "mission_duration_yr": 5.0
+  },
+
+  "mass_budget": {
+    "_note": "PLACEHOLDER (WP1-WP3). Non-structural dry mass = sum of 'components'.",
+    "propellant_kg": 300.0,
+    "contingency_fraction": 0.0
+  },
+
+  "launcher": {
+    "_note": "PLACEHOLDER (WP2, launcher user manual). Accelerations come from WP4 unless wp4.use_wp4_launch_loads = false.",
+    "name": "PLACEHOLDER launcher",
+    "n_axial_g": 6.0,
+    "n_lateral_g": 2.5,
+    "adapter_diameter_m": 0.937,
+    "fairing_diameter_m": 4.6,
+    "fairing_height_m": 6.0
+  },
+
+  "safety_factors": {
+    "_note": "model_factor, project_factor, local_design_factor and FOSY are taken from WP4 (same ESA chain). Only the WP5-specific ones live here. Justify both in the report.",
+    "FOS_buckling": 1.25,
+    "pressure_factor": 1.5,
+    "_pressure_note": "Applied to the 5 bar internal pressure for the strength check (hoop stress vs Fty)."
+  },
+
+  "solar_arrays": {
+    "_note": "Mass of ONE unit and its fittings come from WP4 (loads.system_mass_kg, loads.n_fittings, summary mass). PLACEHOLDER: number of units.",
+    "n_units": 2
+  },
+
+  "propellant_tanks": {
+    "_note": "PLACEHOLDER (WP2 tank design). Tanks are attached to the shell with fittings scaled from WP4 (5.4).",
+    "n_tanks": 2,
+    "R_m": 0.30,
+    "L_cyl_m": 0.40,
+    "mass_each_kg": 12.5
+  },
+
+  "shell": {
+    "R_m": 0.50,
+    "L_m": 1.60,
+    "p_internal_Pa": 5.0e5,
+    "p_atm_Pa": 1.01325e5,
+    "t_min_gauge_m": 1.0e-3,
+    "t_step_m": 5.0e-5,
+    "materials": ["Al7075-T73", "Al2219-T87", "Al6061-T6", "AlLi2195-T8", "Ti6Al4V", "MgAZ31B-H24", "CFRP_QI"],
+    "_materials_note": "Names must exist in WP4 'materials' or in 'extra_materials' below. Brief: at least two dissimilar materials.",
+    "end_caps": "hemispherical",
+    "_end_caps_note": "'hemispherical' (t = p R / 2 Fty) or 'flat' (clamped plate, t = R sqrt(3 p / 4 Fty)). Caps only for the pressurised case.",
+    "compressive_load": "whole_mass",
+    "_compressive_note": "'whole_mass' = conservative brief assumption 5.3 (all mass acts at the shell end); 'Bz' = only the loads introduced by panels, tanks and arrays (5.5).",
+    "include_pressure_relief": false,
+    "_relief_note": "true -> axial tension p R / 2t is subtracted from the compression. Eq. 4.2 already includes p through Q, the brief does not do this.",
+    "include_lateral_bending": false,
+    "_bending_note": "true -> adds M_base / (pi R^2 t) from the lateral g-loads to the compressive stress (more conservative than the brief)."
+  },
+
+  "extra_materials": {
+    "_note": "Materials WP5 needs that are not in WP4. SAME KEYS as WP4 'materials' plus 'nu'. Typical handbook values: VERIFY. If a material is later added to the WP4 file, delete it here (WP4 wins, a warning is printed).",
+    "Al2219-T87":   {"type": "metal", "E": 73.1e9, "nu": 0.33, "Fty": 393e6, "Ftu": 475e6, "F_bry": 590e6, "F_sy": null, "density": 2840, "alpha": 22.3e-6, "kt_curve": null},
+    "AlLi2195-T8":  {"type": "metal", "E": 76.0e9, "nu": 0.33, "Fty": 530e6, "Ftu": 580e6, "F_bry": 795e6, "F_sy": null, "density": 2710, "alpha": 22.0e-6, "kt_curve": null},
+    "MgAZ31B-H24":  {"type": "metal", "E": 45.0e9, "nu": 0.35, "Fty": 220e6, "Ftu": 290e6, "F_bry": 330e6, "F_sy": null, "density": 1770, "alpha": 26.0e-6, "kt_curve": null}
+  },
+
+  "poisson_ratio": {
+    "_note": "WP4 materials have no Poisson's ratio (not needed there). Used for the shell buckling equations. Suggest adding 'nu' to the shared WP4 materials later.",
+    "default": 0.33,
+    "Al7075-T6": 0.33, "Al7075-T73": 0.33, "Al2024-T3": 0.33, "Al6061-T6": 0.33,
+    "Ti6Al4V": 0.34, "Steel4130": 0.29, "CFRP_QI": 0.30
+  },
+
+  "material_scores": {
+    "_note": "Qualitative 1-5 scores (5 = best) for the 5.2 trade-off. PLACEHOLDER: replace with the group's reasoning.",
+    "Al7075-T73":  {"cost": 4, "corrosion": 4, "manufacturability": 4},
+    "Al2219-T87":  {"cost": 4, "corrosion": 3, "manufacturability": 5},
+    "Al6061-T6":   {"cost": 5, "corrosion": 4, "manufacturability": 5},
+    "AlLi2195-T8": {"cost": 2, "corrosion": 4, "manufacturability": 3},
+    "Ti6Al4V":     {"cost": 1, "corrosion": 5, "manufacturability": 2},
+    "MgAZ31B-H24": {"cost": 3, "corrosion": 1, "manufacturability": 3},
+    "CFRP_QI":     {"cost": 1, "corrosion": 5, "manufacturability": 2}
+  },
+
+  "tradeoff": {
+    "_note": "Same scheme as WP4 4.13: quantitative criteria mapped linearly to 1-5, weights sum to 1.",
+    "criteria": {
+      "mass":              {"weight": 0.40, "kind": "quantitative", "key": "m_struct_kg", "better": "lower"},
+      "cost":              {"weight": 0.20, "kind": "qualitative"},
+      "corrosion":         {"weight": 0.15, "kind": "qualitative"},
+      "manufacturability": {"weight": 0.25, "kind": "qualitative"}
+    },
+    "pressurised": false
+  },
+
+  "bounds": {
+    "_note": "5.6: design variables must stay inside these limits.",
+    "R_m": [0.30, 1.00],
+    "L_m": [0.50, 3.00],
+    "t1_m": [0.0005, 0.010],
+    "n_att_per_panel": [3, 16]
+  },
+
+  "radius_sweep": {
+    "enabled": true,
+    "R_m": {"min": 0.35, "max": 0.80, "step": 0.05},
+    "keep_internal_volume": true,
+    "material": "Al2219-T87",
+    "pressurised": false
+  },
+
+  "convergence": {
+    "initial_structure_fraction": 0.15,
+    "rel_tolerance": 1.0e-4,
+    "max_iterations": 50
+  },
+
+  "sandwich": {
+    "_note": "Given in the WP5 brief (5.4).",
+    "rho_core": 48.2,
+    "rho_fabric": 1611.0,
+    "t_layer_m": 0.19805e-3,
+    "n_layers_per_face": 2,
+    "t_core_m": 0.015
+  },
+
+  "transverse_panels": {
+    "_note": "PLACEHOLDER layout (5.1). Discs inside the shell, z from the adapter end.",
+    "list": [
+    {"name": "T1 top deck",    "z_m": 1.50, "cutout_fraction": 0.10, "n_att": 6},
+    {"name": "T2 middle deck", "z_m": 0.90, "cutout_fraction": 0.30, "n_att": 6},
+    {"name": "T3 bottom deck", "z_m": 0.20, "cutout_fraction": 0.20, "n_att": 8}
+    ]
+  },
+
+  "closing_panels": {
+    "_note": "PLACEHOLDER. Mass (+ its L-brackets) shared equally by the transverse panels in 'carried_by'.",
+    "n_att_each": 4,
+    "list": [
+      {"name": "C1", "area_m2": 0.8, "carried_by": ["T1 top deck", "T2 middle deck"]},
+      {"name": "C2", "area_m2": 0.8, "carried_by": ["T2 middle deck", "T3 bottom deck"]}
+    ]
+  },
+
+  "components": {
+    "_note": "PLACEHOLDER (WP1-WP3 subsystems + mass budget). 'panel' = transverse panel it sits on.",
+    "list": [
+    {"name": "payload",          "mass_kg": 150.0, "panel": "T1 top deck"},
+    {"name": "communications",   "mass_kg": 60.0,  "panel": "T1 top deck"},
+    {"name": "OBC / avionics",   "mass_kg": 25.0,  "panel": "T2 middle deck"},
+    {"name": "EPS / batteries",  "mass_kg": 80.0,  "panel": "T2 middle deck"},
+    {"name": "ADCS",             "mass_kg": 40.0,  "panel": "T3 bottom deck"},
+    {"name": "thermal control",  "mass_kg": 20.0,  "panel": "T2 middle deck"},
+    {"name": "propulsion (dry)", "mass_kg": 35.0,  "panel": "T3 bottom deck"},
+    {"name": "harness",          "mass_kg": 15.0,  "panel": "T2 middle deck"}
+    ]
+  },
+
+  "tank_attachments": {
+    "_note": "5.4 steps 1-5. The brief's step 3 ratio (F_WP4 / F_att) makes a bigger load give a lighter part; the code uses F_att / F_WP4 unless use_brief_ratio_literally = true. Ask the TA.",
+    "n_options": [4, 6, 8, 12],
+    "use_brief_ratio_literally": false,
+    "min_mass_per_attachment_kg": 0.005,
+    "fixed_mass_per_attachment_kg": 0.012,
+    "_fixed_note": "Bolts + base plate needed regardless of load. Without it, linear scaling gives the same total mass for every n and the trade-off cannot choose."
+  },
+
+  "l_attachments": {
+    "_note": "5.5: metallic L-brackets, yield design. Fastener catalogue, head type and pull-through options come from WP4.",
+    "material": "Al7075-T6",
+    "fastener_material": "A2-70",
+    "fastener_sizes": ["M3", "M4", "M5", "M6"],
+    "n_bolts_per_leg": [2, 3, 4],
+    "leg_length_m": 0.030,
+    "bolt_arm_m": 0.020,
+    "pitch_factor": 2.5,
+    "edge_factor": 1.5,
+    "b_m": {"min": 0.015, "max": 0.060, "step": 0.005},
+    "t_m": {"min": 0.0005, "max": 0.010, "step": 0.00025},
+    "local_reinforcement": {
+      "_note": "Same idea as WP4 wall_local: if the shell wall fails in bearing / pull-through under a bracket, a local doubler raises the wall thickness under the bracket footprint (b x leg_length, plus edge margin). Its mass is counted.",
+      "enabled": true,
+      "step_m": 0.00025,
+      "max_m": 0.010,
+      "pad_margin_m": 0.010
+    }
+  },
+
+  "debris": {
+    "_note": "5.7. PLACEHOLDER particles: pick sizes relevant for YOUR orbit. rho in g/cm3, v in km/s (units of the brief's equation).",
+    "K": 0.7,
+    "_K_note": "t = K m^0.352 v^0.875 rho^0.167 assumed to give cm. Check units in your source.",
+    "particles": [
+      {"name": "OD 1 mm Al sphere",   "d_m": 1.0e-3, "rho_gcm3": 2.70, "v_kms": 8.0},
+      {"name": "OD 0.1 mm Al sphere", "d_m": 1.0e-4, "rho_gcm3": 2.70, "v_kms": 8.0},
+      {"name": "MM 0.1 mm stony",     "d_m": 1.0e-4, "rho_gcm3": 1.00, "v_kms": 17.0}
+    ],
+    "flux_csv": "data/debris_flux.csv",
+    "_flux_note": "Export from NASA ORDEM 3.2 or ESA MASTER: columns diameter_m, flux_per_m2_per_yr (cumulative, >= diameter).",
+    "exposed_area_m2": null
+  },
+
+  "sensitivity": {
+    "_note": "+-delta on parameters that cannot be justified from literature (brief 2.1 / 5.6). Dotted paths into this file.",
+    "delta_fraction": 0.20,
+    "material": "Al2219-T87",
+    "pressurised": false,
+    "parameters": [
+      "launcher.n_axial_g",
+      "launcher.n_lateral_g",
+      "safety_factors.FOS_buckling",
+      "l_attachments.leg_length_m",
+      "shell.t_min_gauge_m",
+      "tank_attachments.fixed_mass_per_attachment_kg"
+    ]
+  },
+
+  "analysis_options": {
+    "plots": true,
+    "output_dir": "results"
+  }
+}
