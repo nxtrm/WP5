@@ -1,0 +1,20 @@
+{
+ "_readme": "TEST DATA ONLY",
+ "Al7075-T6": {
+  "top": [
+   {
+    "design": {
+     "t": 0.004
+    },
+    "mass": {
+     "per_fitting": 0.12
+    },
+    "MS": {
+     "bearing": 0.3,
+     "pull": null,
+     "bend": 0.1
+    }
+   }
+  ]
+ }
+}

@@ -10,3 +10,9 @@
    warning while they differ).
 4. **Optional:** add `"nu"` (Poisson's ratio) to the shared materials; WP5 needs it for shell buckling (now taken from
    `wp5_design.json -> poisson_ratio`).
+5. **Interface WP5 relies on** (please keep it stable, or tell WP5 when it changes):
+   - `config.build_fitting_loads(design_space)` returns `(_, loads, labels, _, F1_info)` with `loads` an
+     (n_cases x 6) array whose first 3 columns are the force per fitting. WP5 takes the largest |F| over the cases.
+   - Is that force a **limit** load (no safety factor applied)? WP5 assumes so when scaling the tank attachments.
+   - `results/summary.json -> <lug material> -> top[0] -> mass.per_fitting / design / MS`. WP5 reads the
+     material set in `wp5_design.json -> wp4.lug_material` (now `Al7075-T6`): tell WP5 which material you select.

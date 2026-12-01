@@ -23,7 +23,33 @@ cd ..
 python wp5/wp5_tool.py      # -> wp5/results/report_wp5.md, summary.json, figures
 ```
 `wp5_tool.py` can be run from any folder; all paths are relative to `wp5/wp5_design.json`.
-Without `wp4/results/summary.json` WP5 still runs, using `wp4.fallback` values (a warning is printed).
+
+WP5 **stops** if `wp4/config.py` or `wp4/results/summary.json` cannot be used, so a report can
+never silently contain placeholder WP4 numbers. While WP4 is unfinished you can run
+```
+python wp5/wp5_tool.py --allow-fallback
+```
+which uses the PLACEHOLDER `wp4.fallback` values and marks the report **NOT FOR SUBMISSION**.
+
+## When the WP4 values arrive
+1. Copy the WP4 files into `wp4/` (see `wp4/README.md`) and run `wp4_tool.py` there.
+2. Check `wp5_design.json -> wp4.lug_material` is the material WP4 selected, and that the
+   WP4 interface resultant is a **limit** load (no safety factor).
+3. Run `python wp5/wp5_tool.py` (no flag). It must run without "PLACEHOLDER" warnings.
+4. Set `baseline.material` to the trade-off winner, rerun, and send WP4 the resulting
+   shell material + `t1` (the report warns while WP4's wall assumption differs).
+
+## Baseline design
+`wp5_design.json -> baseline` selects THE design (material + pressurised or not). The mass
+breakdown, L-bracket table, WP4 wall check, bounds check, radius sweep, sensitivity
+analysis and debris check all use it. The report warns when the trade-off picks a different
+material.
+
+## Tests
+```
+python -m pytest wp5/tests
+```
+The tests use mock WP4 data in `wp5/tests/fixtures/wp4/` (test data only, not real inputs).
 
 ## Folder layout
 ```
@@ -34,6 +60,7 @@ wp5/
   wp5_design.json     wp5_config.py   wp5_report.py   wp5_tool.py
   data/debris_flux.csv               (paste ORDEM 3.2 / MASTER flux here)
   NOTES_FOR_WP4_TEAM.md              (issues found while linking)
+  tests/                             (pytest; fixtures/wp4 = mock WP4 data)
 ```
 
 ## Rules

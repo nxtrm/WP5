@@ -1,0 +1,128 @@
+{
+ "_readme": "TEST DATA ONLY (typical handbook values) - NOT the real WP4 inputs.",
+ "materials": {
+  "Al7075-T6": {
+   "type": "metal",
+   "E": 71700000000.0,
+   "Fty": 503000000.0,
+   "Ftu": 572000000.0,
+   "F_bry": 758000000.0,
+   "F_sy": null,
+   "density": 2810
+  },
+  "Al7075-T73": {
+   "type": "metal",
+   "E": 72000000000.0,
+   "Fty": 435000000.0,
+   "Ftu": 505000000.0,
+   "F_bry": 700000000.0,
+   "F_sy": null,
+   "density": 2810
+  },
+  "Al6061-T6": {
+   "type": "metal",
+   "E": 68900000000.0,
+   "Fty": 276000000.0,
+   "Ftu": 310000000.0,
+   "F_bry": 386000000.0,
+   "F_sy": null,
+   "density": 2700
+  },
+  "Ti6Al4V": {
+   "type": "metal",
+   "E": 114000000000.0,
+   "Fty": 880000000.0,
+   "Ftu": 950000000.0,
+   "F_bry": 1400000000.0,
+   "F_sy": null,
+   "density": 4430
+  },
+  "CFRP_QI": {
+   "type": "composite",
+   "E": 55000000000.0,
+   "Fty": null,
+   "Ftu": 600000000.0,
+   "F_bry": 400000000.0,
+   "F_sy": null,
+   "density": 1600
+  },
+  "A2-70": {
+   "type": "metal",
+   "E": 193000000000.0,
+   "Fty": 450000000.0,
+   "Ftu": 700000000.0,
+   "F_bry": null,
+   "F_sy": null,
+   "density": 7900
+  }
+ },
+ "fasteners": {
+  "head_type": "hexagon",
+  "catalogue": {
+   "M3": {
+    "d": 0.003,
+    "d3": 0.00239,
+    "hole": 0.0034,
+    "dw_hex": 0.0046,
+    "dk_socket": 0.0055,
+    "k_hex": 0.002,
+    "k_socket": 0.003,
+    "m_nut": 0.0024
+   },
+   "M4": {
+    "d": 0.004,
+    "d3": 0.00316,
+    "hole": 0.0045,
+    "dw_hex": 0.0059,
+    "dk_socket": 0.007,
+    "k_hex": 0.0028,
+    "k_socket": 0.004,
+    "m_nut": 0.0032
+   },
+   "M5": {
+    "d": 0.005,
+    "d3": 0.00402,
+    "hole": 0.0055,
+    "dw_hex": 0.0069,
+    "dk_socket": 0.0085,
+    "k_hex": 0.0035,
+    "k_socket": 0.005,
+    "m_nut": 0.0047
+   },
+   "M6": {
+    "d": 0.006,
+    "d3": 0.00477,
+    "hole": 0.0066,
+    "dw_hex": 0.0089,
+    "dk_socket": 0.01,
+    "k_hex": 0.004,
+    "k_socket": 0.006,
+    "m_nut": 0.0052
+   }
+  }
+ },
+ "safety_factors": {
+  "model_factor": 1.0,
+  "project_factor": 1.0,
+  "local_design_factor": 1.0,
+  "FOSY": 1.25
+ },
+ "wall": {
+  "material": "Al7075-T73",
+  "nominal_thickness_m": 0.00212
+ },
+ "loads": {
+  "system_mass_kg": 36.495,
+  "n_fittings": 1,
+  "load_cases": [
+   {
+    "name": "LC1",
+    "accel_g": [
+     1.0,
+     1.5,
+     6.0
+    ]
+   }
+  ]
+ }
+}

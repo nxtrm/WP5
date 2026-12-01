@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import math
+from typing import Optional
 
 import numpy as np
 
 from wp5_config import Context, Result
 
 
-def mm(x: float) -> str:
-    return f"{x*1e3:.2f}"
+def mm(x: Optional[float]) -> str:
+    return "-" if x is None else f"{x*1e3:.2f}"
 
 
 def fmtN(x: float) -> str:
@@ -21,21 +21,35 @@ def MPa(x: float) -> str:
     return f"{x/1e6:.1f}"
 
 
-def ms(x: float) -> str:
-    return "inf" if not np.isfinite(x) else f"{x:+.3f}"
+def ms(x: Optional[float]) -> str:
+    if x is None or not np.isfinite(x):
+        return "inf" if x is not None and x > 0 else "-"
+    return f"{x:+.3f}"
+
+
+def all_warnings(res: Result) -> list[str]:
+    return res["load_warnings"] + res["validation"] + res["wp4_consistency"]
 
 
 def report_md(res: Result, ctx: Context) -> str:
     cfg = ctx.cfg
     s = cfg["shell"]
     w4 = ctx.wp4
+    base = res["baseline"]
+    base_label = f"{base['material']}, {'pressurised (5 bar)' if base['pressurised'] else 'unpressurised'}"
     out = [f"# WP5 main structural shell - {cfg['mission']['name']}\n"]
 
-    warns = res["load_warnings"] + res["validation"] + res["wp4_consistency"]
+    if w4["fallbacks_used"]:
+        out.append("> **NOT FOR SUBMISSION: placeholder WP4 values were used for: "
+                   + "; ".join(w4["fallbacks_used"]) + ".** Rerun without `--allow-fallback` "
+                   "once the WP4 files are complete.\n")
+    warns = all_warnings(res)
     if warns:
         out.append("**Warnings:**\n")
         out += [f"- {w}" for w in warns]
         out.append("")
+    out.append(f"Baseline design (used for every single-design result below): **{base_label}**, "
+               f"t1 = {mm(base['t1_m'])} mm, structure mass {base['m_struct_kg']:.2f} kg.\n")
 
     # inputs taken from WP4
     out.append("## Inputs taken from WP4\n")
@@ -60,7 +74,8 @@ def report_md(res: Result, ctx: Context) -> str:
     trans, closing = res["panel_masses"]
     out.append("| Panel | Mass [kg] |\n|---|---|")
     out += [f"| {n} | {m:.2f} |" for n, m in {**trans, **closing}.items()]
-    out.append("\nTank attachments (scaled from the WP4 fitting):\n")
+    ratio = "F_WP4 / F_att (brief, literal)" if cfg["tank_attachments"]["use_brief_ratio_literally"] else "F_att / F_WP4"
+    out.append(f"\nTank attachments (scaled from the WP4 fitting, ratio = {ratio}):\n")
     out.append("| n | F per attachment [N] | ratio | mass each [g] | total [g] |\n|---|---|---|---|---|")
     for r in res["tank_rows"]:
         star = " **(chosen)**" if r is res["tank_best"] else ""
@@ -69,43 +84,61 @@ def report_md(res: Result, ctx: Context) -> str:
 
     # 5.2/5.3/5.6
     out.append(f"## 5.2-5.3 Shell sizing (R = {mm(s['R_m'])} mm, L = {mm(s['L_m'])} mm)\n")
+    out.append(f"Compressive load: `{s['compressive_load']}`, pressure relief: "
+               f"{'on' if s['include_pressure_relief'] else 'off'}, lateral bending: "
+               f"{'on' if s['include_lateral_bending'] else 'off'}.\n")
     out.append("| Material | 5 bar | t1 [mm] | driver | sigma applied [MPa] | sigma_cr Euler [MPa] | "
-               "sigma_cr shell [MPa] | MS Euler | MS shell | m_struct [kg] | m_total [kg] | iterations |")
-    out.append("|" + "---|" * 12)
+               "sigma_cr shell [MPa] | MS pressure | MS Euler | MS shell | m_struct [kg] | m_total [kg] | iterations |")
+    out.append("|" + "---|" * 13)
     for r in res["designs"]:
         b = r["buckling"]
+        it = f"{len(r['history'])}" + ("" if r["converged"] else " (NOT converged)")
         out.append(f"| {r['material']} | {'yes' if r['pressurised'] else 'no'} | {mm(r['t1_m'])} | {r['driver']} | "
-                   f"{MPa(b['sig'])} | {MPa(b['sig_cr_euler'])} | {MPa(b['sig_cr_shell'])} | {ms(b['MS_euler'])} | "
-                   f"{ms(b['MS_shell'])} | {r['m_struct_kg']:.2f} | {r['m_total_kg']:.1f} | {len(r['history'])} |")
+                   f"{MPa(b['sig'])} | {MPa(b['sig_cr_euler'])} | {MPa(b['sig_cr_shell'])} | {ms(b['MS_pressure'])} | "
+                   f"{ms(b['MS_euler'])} | {ms(b['MS_shell'])} | {r['m_struct_kg']:.2f} | {r['m_total_kg']:.1f} | {it} |")
     out.append("")
+    drivers = {r["driver"] for r in res["designs"]}
+    if drivers == {"minimum gauge"}:
+        out.append("> Every design is set by the minimum gauge: buckling and pressure are not active. "
+                   "Justify `shell.t_min_gauge_m` in the report.\n")
 
-    first = next(r for r in res["designs"] if not r["pressurised"])
-    out.append(f"### Mass breakdown, {first['material']} (unpressurised)\n")
+    out.append(f"### Mass breakdown, baseline ({base_label})\n")
     out.append("| Item | Mass [kg] |\n|---|---|")
-    out += [f"| {k.replace('_', ' ')} | {v:.3f} |" for k, v in first["masses_kg"].items()]
-    lo = first["loads"]
-    out.append(f"\nLimit loads into the shell: Bx = {fmtN(lo['Bx_N'])} N, By = {fmtN(lo['By_N'])} N, "
-               f"Bz = {fmtN(lo['Bz_N'])} N, base bending moment = {fmtN(lo['M_base_Nm'])} Nm.\n")
+    out += [f"| {k.replace('_', ' ')} | {v:.3f} |" for k, v in base["masses_kg"].items()]
+    out.append(f"| **structure total** | **{base['m_struct_kg']:.3f}** |")
+    lo = base["loads"]
+    out.append(f"\nLimit loads into the shell (lateral acting along x or y): Bx = {fmtN(lo['Bx_N'])} N, "
+               f"By = {fmtN(lo['By_N'])} N, Bz = {fmtN(lo['Bz_N'])} N, base bending moment = "
+               f"{fmtN(lo['M_base_Nm'])} Nm.\n")
 
     # 5.5
-    out.append(f"## 5.5 L-attachments ({first['material']} shell, t1 = {mm(first['t1_m'])} mm)\n")
-    out.append("| Panel | mass [kg] | n | bolt | b [mm] | t [mm] | MS bend | MS bear bracket | MS pull bracket | "
-               "MS bear wall | MS pull wall | wall local [mm] | mass each [g] |")
-    out.append("|" + "---|" * 13)
+    la = cfg["l_attachments"]
+    out.append(f"## 5.5 L-attachments (baseline shell, t1 = {mm(base['t1_m'])} mm)\n")
+    out.append(f"Attachment load = (tangential, radial, axial) limit load on the most loaded bracket; "
+               f"radial peak factor {la['radial_peak_factor']:.2f}. Bracket {la['material']}, "
+               f"bolts {la['fastener_material']}.\n")
+    out.append("| Panel | mass [kg] | n | F (t, r, a) [N] | bolt | b [mm] | t [mm] | MS bend | MS bear bracket | "
+               "MS pull bracket | MS bear wall | MS pull wall | MS bolt | wall local [mm] | mass each [g] |")
+    out.append("|" + "---|" * 15)
     for p in lo["panels"] + lo["closing"]:
         b = p["bracket"]
-        out.append(f"| {p['name']} | {p['mass_kg']:.1f} | {p['n_att']} | {b['n_bolts_per_leg']}x{b['size']} | {mm(b['b_m'])} | {mm(b['t_m'])} | "
-                   f"{ms(b['MS_bend'])} | {ms(b['MS_bear_bracket'])} | {ms(b['MS_pull_bracket'])} | "
-                   f"{ms(b['MS_bear_wall'])} | {ms(b['MS_pull_wall'])} | {mm(b['t_wall_local_m'])} | {b['mass_kg']*1e3:.1f} |")
+        F = " / ".join(f"{f:.0f}" for f in p["F_att_N"])
+        out.append(f"| {p['name']} | {p['mass_kg']:.1f} | {p['n_att']} | {F} | {b['n_bolts_per_leg']}x{b['size']} | "
+                   f"{mm(b['b_m'])} | {mm(b['t_m'])} | {ms(b['MS_bend'])} | {ms(b['MS_bear_bracket'])} | "
+                   f"{ms(b['MS_pull_bracket'])} | {ms(b['MS_bear_wall'])} | {ms(b['MS_pull_wall'])} | "
+                   f"{ms(b['MS_bolt'])} | {mm(b['t_wall_local_m'])} | {b['mass_kg']*1e3:.1f} |")
     out.append("")
 
     # 5.3 sweep
     if res["sweep"]:
-        out.append(f"## 5.3 Radius sweep ({cfg['radius_sweep']['material']})\n")
-        out.append("| R [m] | L [m] | t1 [mm] | driver | MS shell | m_struct [kg] | panels fit |\n|---|---|---|---|---|---|---|")
+        out.append(f"## 5.3 Radius sweep ({base_label}"
+                   f"{', constant internal volume' if cfg['radius_sweep']['keep_internal_volume'] else ''})\n")
+        out.append("| R [m] | L [m] | t1 [mm] | driver | MS shell | m_struct [kg] | feasible | problems |\n"
+                   "|---|---|---|---|---|---|---|---|")
         for r in res["sweep"]:
+            m_s = "-" if r["m_struct_kg"] is None else f"{r['m_struct_kg']:.2f}"
             out.append(f"| {r['R_m']:.2f} | {r['L_m']:.2f} | {mm(r['t1_m'])} | {r['driver']} | {ms(r['MS_shell'])} | "
-                       f"{r['m_struct_kg']:.2f} | {'yes' if r['fits'] else 'NO'} |")
+                       f"{m_s} | {'yes' if r['feasible'] else 'NO'} | {'; '.join(r['problems']) or '-'} |")
         out.append("")
 
     # 5.6
@@ -114,7 +147,8 @@ def report_md(res: Result, ctx: Context) -> str:
     for k, v in res["bounds"].items():
         out.append(f"| {k} | {v['value']:.4f} | [{v['lo']}, {v['hi']}] | {'yes' if v['ok'] else 'NO'} |")
     d = cfg["sensitivity"]["delta_fraction"] * 100
-    out.append(f"\nSensitivity of the structure mass ({cfg['sensitivity']['material']}, +-{d:.0f} %):\n")
+    out.append(f"\nSensitivity of the baseline structure mass ({res['sensitivity'][0]['base_kg']:.2f} kg, "
+               f"+-{d:.0f} %):\n" if res["sensitivity"] else "")
     out.append(f"| Parameter | -{d:.0f} % | +{d:.0f} % |\n|---|---|---|")
     out += [f"| {r['parameter']} | {r['low_pct']:+.2f} % | {r['high_pct']:+.2f} % |" for r in res["sensitivity"]]
     out.append("")
@@ -127,18 +161,26 @@ def report_md(res: Result, ctx: Context) -> str:
     for r in res["tradeoff"]:
         cells = [f"{r['raw'][c]:.2f} -> {r['scores'][c]:.2f}" for c in crit]
         out.append(f"| {r['material']} | " + " | ".join(cells) + f" | **{r['weighted_total']:.2f}** |")
+    if res["tradeoff"] and res["tradeoff"][0]["material"] != base["material"]:
+        out.append(f"\n> Trade-off winner is **{res['tradeoff'][0]['material']}**, baseline is "
+                   f"{base['material']}: update `baseline.material` once the trade-off is final.")
     out.append("")
 
     # 5.7
     out.append("## 5.7 Meteoroids and orbital debris\n")
-    out.append(f"| Particle | mass [g] | penetration [mm] | vs shell t1 = {mm(first['t1_m'])} mm |\n|---|---|---|---|")
+    out.append(f"Wall: baseline shell t1 = {mm(base['t1_m'])} mm {base['material']}.\n")
+    out.append("| Particle | d [mm] | mass [g] | penetration [mm] | result | critical d [mm] |\n|---|---|---|---|---|---|")
     for p in res["penetration"]:
-        out.append(f"| {p['name']} | {p['mass_g']:.2e} | {mm(p['t_m'])} | "
-                   f"{'PENETRATES' if p['t_m'] > first['t1_m'] else 'stopped'} |")
-    if res["impact"]:
-        im = res["impact"]
-        out.append(f"\nImpact probability, A = {im['A_m2']:.2f} m2, T = {im['T_yr']} yr:\n")
-        out.append("| d >= [mm] | expected impacts N | P(>= 1) |\n|---|---|---|")
+        out.append(f"| {p['name']} | {p['d_m']*1e3:.3f} | {p['mass_g']:.2e} | {mm(p['t_m'])} | "
+                   f"{'PENETRATES' if p['penetrates'] else 'stopped'} | {p['d_crit_m']*1e3:.3f} |")
+    im = res["impact"]
+    if im:
+        out.append(f"\nImpact probability, A = {im['A_m2']:.2f} m2, T = {im['T_yr']} yr "
+                   "(N = flux A T, P = 1 - exp(-N)):\n")
+        out.append("| Particle | critical d [mm] | expected penetrating impacts N | P(penetration) |\n|---|---|---|---|")
+        out += [f"| {p['name']} | {p['d_crit_m']*1e3:.3f}{' (extrapolated)' if p['extrapolated'] else ''} | "
+                f"{p['N']:.3e} | {p['P_pen']:.3e} |" for p in im["penetration"]]
+        out.append("\n| d >= [mm] | expected impacts N | P(>= 1) |\n|---|---|---|")
         out += [f"| {r['d_m']*1e3:.3f} | {r['N']:.3e} | {r['P_hit']:.3e} |" for r in im["rows"]]
     else:
         out.append(f"\nNo flux data in `{cfg['debris']['flux_csv']}` (export from ORDEM 3.2 / MASTER).")
@@ -150,10 +192,11 @@ def report_md(res: Result, ctx: Context) -> str:
 
 def print_summary(res: Result, ctx: Context) -> None:
     w4 = ctx.wp4
+    base = res["baseline"]
     print(f"\nWP4 link: {w4['source']} | n_axial {ctx.n_axial:.2f} g, n_lateral {ctx.n_lateral:.2f} g | "
           f"SF {ctx.SF:.3f} (buckling {ctx.SF_buckling:.3f}) | fitting {w4['mass_per_fitting_kg']*1e3:.1f} g, "
           f"resultant {w4['resultant_N']:.0f} N")
-    for w in res["load_warnings"] + res["validation"] + res["wp4_consistency"]:
+    for w in all_warnings(res):
         print(f"  WARNING: {w}")
     print(f"\nFixed (non-WP5) mass {res['fixed_mass_kg']:.1f} kg | sandwich {res['sandwich_kg_m2']:.3f} kg/m2 | "
           f"tank attachments: {res['tank_best']['n']} x {res['tank_best']['m_one_kg']*1e3:.1f} g")
@@ -161,11 +204,14 @@ def print_summary(res: Result, ctx: Context) -> None:
           f"{'m_str[kg]':>11}{'m_tot[kg]':>11}")
     for r in res["designs"]:
         b = r["buckling"]
+        tag = "  <- baseline" if r is base else ""
         print(f"  {r['material']:<13}{'yes' if r['pressurised'] else 'no':>5}{r['t1_m']*1e3:>8.2f}{r['driver']:>15}"
-              f"{b['MS_euler']:>10.1f}{b['MS_shell']:>10.3f}{r['m_struct_kg']:>11.2f}{r['m_total_kg']:>11.1f}")
+              f"{b['MS_euler']:>10.1f}{b['MS_shell']:>10.3f}{r['m_struct_kg']:>11.2f}{r['m_total_kg']:>11.1f}{tag}")
     print("\nTrade-off (weighted total, higher = better):")
     for r in res["tradeoff"]:
         print(f"  {r['material']:13s} {r['weighted_total']:.2f}")
-    print("\nSensitivity of structure mass:")
+    print(f"\nSensitivity of baseline structure mass ({base['material']}):")
     for r in res["sensitivity"]:
         print(f"  {r['parameter']:<45}{r['low_pct']:+7.2f} %{r['high_pct']:+8.2f} %")
+    if w4["fallbacks_used"]:
+        print("\n  *** PLACEHOLDER WP4 VALUES USED - results are NOT final ***")

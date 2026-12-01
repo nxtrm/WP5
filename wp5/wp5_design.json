@@ -6,7 +6,7 @@
   },
 
   "wp4": {
-    "_note": "Paths are relative to this file. If the WP4 files are not found, the 'fallback' values are used and a warning is printed.",
+    "_note": "Paths are relative to this file. design_space.json is always required. If config.py or results/summary.json cannot be used the tool STOPS; run with --allow-fallback to use the PLACEHOLDER 'fallback' values instead (each one is listed as a warning in the report). 'lug_material' must be the material WP4 selected (a key in its summary.json).",
     "config_path": "../wp4/design_space.json",
     "config_module": "../wp4/config.py",
     "summary_path": "../wp4/results/summary.json",
@@ -15,13 +15,18 @@
     "launch_axis_index": 2,
     "_launch_note": "n_axial = max |accel_g[launch_axis_index]|, n_lateral = max |accel_g of the other two axes| over the WP4 load cases that use accel_g (LC1 launch cases).",
     "fallback": {
+      "_note": "PLACEHOLDERS, only used with --allow-fallback. resultant_N must be a LIMIT load (no safety factor).",
       "resultant_N": 2500.0,
       "mass_per_fitting_kg": 0.135,
-      "n_fittings_per_unit": 1,
-      "system_mass_kg": 36.495,
       "n_axial_g": 6.0,
       "n_lateral_g": 2.5
     }
+  },
+
+  "baseline": {
+    "_note": "THE design: the shell used for the mass breakdown, the L-bracket table, the WP4 wall consistency check, the bounds check, the radius sweep, the sensitivity analysis and the debris check. Set it to the trade-off winner once the trade-off is final.",
+    "material": "Al7075-T73",
+    "pressurised": false
   },
 
   "mission": {
@@ -74,7 +79,7 @@
     "t_min_gauge_m": 1.0e-3,
     "t_step_m": 5.0e-5,
     "materials": ["Al7075-T73", "Al2219-T87", "Al6061-T6", "AlLi2195-T8", "Ti6Al4V", "MgAZ31B-H24", "CFRP_QI"],
-    "_materials_note": "Names must exist in WP4 'materials' or in 'extra_materials' below. Brief: at least two dissimilar materials.",
+    "_materials_note": "Names must exist in WP4 'materials' or in 'extra_materials' below. Brief: at least two dissimilar materials. CFRP_QI is treated as an isotropic quasi-isotropic laminate (E, nu, Ftu without knockdown): state this as an assumption.",
     "end_caps": "hemispherical",
     "_end_caps_note": "'hemispherical' (t = p R / 2 Fty) or 'flat' (clamped plate, t = R sqrt(3 p / 4 Fty)). Caps only for the pressurised case.",
     "compressive_load": "whole_mass",
@@ -133,8 +138,7 @@
     "enabled": true,
     "R_m": {"min": 0.35, "max": 0.80, "step": 0.05},
     "keep_internal_volume": true,
-    "material": "Al2219-T87",
-    "pressurised": false
+    "_note": "Uses the baseline material. With keep_internal_volume the length follows L = V / (pi R^2) and the panel positions are scaled with L."
   },
 
   "convergence": {
@@ -185,7 +189,7 @@
   },
 
   "tank_attachments": {
-    "_note": "5.4 steps 1-5. The brief's step 3 ratio (F_WP4 / F_att) makes a bigger load give a lighter part; the code uses F_att / F_WP4 unless use_brief_ratio_literally = true. Ask the TA.",
+    "_note": "5.4 steps 1-5, all LIMIT loads (WP4 resultant must also be a limit load - confirm with WP4). The brief's step 3 ratio (F_WP4 / F_att) makes a bigger load give a lighter part; the code uses F_att / F_WP4 unless use_brief_ratio_literally = true. Ask the TA.",
     "n_options": [4, 6, 8, 12],
     "use_brief_ratio_literally": false,
     "min_mass_per_attachment_kg": 0.005,
@@ -194,13 +198,15 @@
   },
 
   "l_attachments": {
-    "_note": "5.5: metallic L-brackets, yield design. Fastener catalogue, head type and pull-through options come from WP4.",
+    "_note": "5.5: metallic L-brackets, yield design. Checks: bracket bending, bearing + pull-through on bracket and shell wall, bolt tension/shear interaction on the minor-diameter area d3. Fastener catalogue, head type and pull-through options come from WP4.",
     "material": "Al7075-T6",
     "fastener_material": "A2-70",
     "fastener_sizes": ["M3", "M4", "M5", "M6"],
     "n_bolts_per_leg": [2, 3, 4],
     "leg_length_m": 0.030,
     "bolt_arm_m": 0.020,
+    "radial_peak_factor": 2.0,
+    "_radial_note": "A lateral load F on a ring of n attachments gives a peak radial (pull-off) load of about 2 F / n on the most loaded one, not F / n. Set to 1.0 only with a justification.",
     "pitch_factor": 2.5,
     "edge_factor": 1.5,
     "b_m": {"min": 0.015, "max": 0.060, "step": 0.005},
@@ -217,27 +223,27 @@
   "debris": {
     "_note": "5.7. PLACEHOLDER particles: pick sizes relevant for YOUR orbit. rho in g/cm3, v in km/s (units of the brief's equation).",
     "K": 0.7,
-    "_K_note": "t = K m^0.352 v^0.875 rho^0.167 assumed to give cm. Check units in your source.",
+    "_K_note": "t = K m^0.352 v^0.875 rho^0.167 (m in g, v in km/s, rho in g/cm3 -> t in cm). K depends on the TARGET material: VERIFY against the reader. K_by_material overrides K for the baseline wall material.",
+    "K_by_material": {},
     "particles": [
       {"name": "OD 1 mm Al sphere",   "d_m": 1.0e-3, "rho_gcm3": 2.70, "v_kms": 8.0},
       {"name": "OD 0.1 mm Al sphere", "d_m": 1.0e-4, "rho_gcm3": 2.70, "v_kms": 8.0},
       {"name": "MM 0.1 mm stony",     "d_m": 1.0e-4, "rho_gcm3": 1.00, "v_kms": 17.0}
     ],
     "flux_csv": "data/debris_flux.csv",
-    "_flux_note": "Export from NASA ORDEM 3.2 or ESA MASTER: columns diameter_m, flux_per_m2_per_yr (cumulative, >= diameter).",
+    "_flux_note": "Export from NASA ORDEM 3.2 or ESA MASTER: columns diameter_m, flux_per_m2_per_yr (CUMULATIVE, particles >= diameter). The tool interpolates it (log-log) at each particle's critical diameter to get the probability of a penetrating impact.",
     "exposed_area_m2": null
   },
 
   "sensitivity": {
-    "_note": "+-delta on parameters that cannot be justified from literature (brief 2.1 / 5.6). Dotted paths into this file.",
+    "_note": "+-delta on parameters that cannot be justified from literature (brief 2.1 / 5.6), for the baseline design. Dotted paths into this file.",
     "delta_fraction": 0.20,
-    "material": "Al2219-T87",
-    "pressurised": false,
     "parameters": [
       "launcher.n_axial_g",
       "launcher.n_lateral_g",
       "safety_factors.FOS_buckling",
       "l_attachments.leg_length_m",
+      "l_attachments.radial_peak_factor",
       "shell.t_min_gauge_m",
       "tank_attachments.fixed_mass_per_attachment_kg"
     ]

@@ -15,9 +15,10 @@ Every input lives in wp5_design.json. Shared data (materials, fasteners,
 safety factors, launch loads, solar array mass, WP4 fitting mass) is read from
 the WP4 files, see wp5_config.py.
 
-Run:  python wp5_tool.py [wp5_design.json] [--out DIR] [--no-plots]
+Run:  python wp5_tool.py [wp5_design.json] [--out DIR] [--no-plots] [--allow-fallback]
 Outputs (analysis_options.output_dir): report_wp5.md, summary.json,
-materials.csv and figures.
+materials.csv and figures. 'baseline' in the JSON selects THE design used for
+every single-design result (breakdown, brackets, sweep, sensitivity, debris).
 """
 
 from __future__ import annotations
@@ -121,7 +122,8 @@ def size_shell(R: float, L: float, F_comp: float, M_bend: float, pressurised: bo
             b["MS_pressure"] = (ctx.strength(m) / (ctx.SF_pressure * s["p_internal_Pa"] * R / t) - 1
                                 if pressurised else math.inf)
             return float(t), b, driver
-    raise RuntimeError("no shell thickness found below 50 mm")
+    raise RuntimeError(f"no shell thickness below 50 mm passes buckling "
+                       f"(R = {R} m, L = {L} m, F = {F_comp:.0f} N): change R, L or the material")
 
 
 # ======================================================================================
@@ -201,6 +203,8 @@ def size_L_bracket(F_vec: Sequence[float], t_wall: float, wall: Material, ctx: C
       the bolt line -> bending at the corner: sigma = 6 F_ip a / (b t^2) + Fy / (b t)
       bolt shear (bearing) = F_ip / n_bolts
       bolt tension (pull-through) = Fy / n + prying F_ip a / (n * bolt_arm)
+      bolt itself: tension P_pull and shear P_bear on the minor-diameter area
+      A = pi/4 d3^2, interaction sqrt((sigma/Fty)^2 + (tau/F_sy)^2) <= 1
     All checks use the WP4 load factor ctx.SF. If the shell wall fails, the wall is
     locally thickened (doubler) like WP4 'wall_local'.
     """
@@ -220,6 +224,11 @@ def size_L_bracket(F_vec: Sequence[float], t_wall: float, wall: Material, ctx: C
         for size in la["fastener_sizes"]:
             fd = fastener_dims(size, ctx)
             d, hole = fd["d"], fd["hole"]
+            A_b = math.pi / 4 * fd["d3"] ** 2
+            sig_bt, tau_b = ctx.SF * P_pull / A_b, ctx.SF * P_bear / A_b
+            MS_bolt = 1 / math.hypot(sig_bt / ctx.strength(fm), tau_b / ctx.tau_allow(fm)) - 1
+            if MS_bolt < 0:
+                continue
             # thinnest wall (nominal or locally reinforced) that passes under this bolt
             tw = None
             for t_try in walls:
@@ -250,7 +259,7 @@ def size_L_bracket(F_vec: Sequence[float], t_wall: float, wall: Material, ctx: C
                         best = dict(size=size, n_bolts_per_leg=nb, b_m=b, t_m=t, t_wall_local_m=tw,
                                     mass_kg=total, bracket_kg=m_br, bolts_kg=m_b, doubler_kg=m_pad,
                                     MS_bend=MS_bend, MS_bear_bracket=MS_bb, MS_pull_bracket=MS_pb,
-                                    MS_bear_wall=MS_bw, MS_pull_wall=MS_pw)
+                                    MS_bear_wall=MS_bw, MS_pull_wall=MS_pw, MS_bolt=MS_bolt)
                     break                                       # thicker t only adds mass
     if best is None:
         raise RuntimeError(f"no L-bracket found for F = {F_vec} N on a {t_wall*1e3:.2f} mm wall "
@@ -260,8 +269,18 @@ def size_L_bracket(F_vec: Sequence[float], t_wall: float, wall: Material, ctx: C
 
 def shell_loads(R: float, L: float, t_wall: float, wall: Material, ctx: Context) -> Result:
     """Brief Fig. 5.4: masses -> force per attachment -> bracket sizing -> bracket mass
-    -> loads into the shell (limit loads; factors are applied inside the checks)."""
+    -> loads into the shell (limit loads; factors are applied inside the checks).
+    Bx and By are the shell loads for the lateral load acting along x OR along y (not
+    both at once); they are equal because the lateral load factor has no direction."""
     na, nl = ctx.n_axial * g0, ctx.n_lateral * g0
+    kr = ctx.cfg["l_attachments"]["radial_peak_factor"]
+
+    def att_load(m: float, n: int) -> tuple[float, float, float]:
+        """Limit load on the most loaded of n attachments on a ring: (tangential, radial, axial).
+        A lateral load on a ring is not shared equally in the radial direction: the peak
+        radial share is about 2 F / n (radial_peak_factor)."""
+        return (nl * m / n, kr * nl * m / n, na * m / n)
+
     trans, closing = panel_masses(R, ctx)
     on_panel = dict(trans)
     for c in ctx.components():
@@ -272,9 +291,10 @@ def shell_loads(R: float, L: float, t_wall: float, wall: Material, ctx: Context)
     closing_rows = []
     for c in cp["list"]:
         m_c, n = closing[c["name"]], cp["n_att_each"]
-        br = size_L_bracket((nl * m_c / n, nl * m_c / n, na * m_c / n), t_wall, wall, ctx)
+        F = att_load(m_c, n)
+        br = size_L_bracket(F, t_wall, wall, ctx)
         m_brackets += n * br["mass_kg"]
-        closing_rows.append(dict(name=c["name"], mass_kg=m_c, n_att=n, bracket=br))
+        closing_rows.append(dict(name=c["name"], mass_kg=m_c, n_att=n, F_att_N=F, bracket=br))
         for p in c["carried_by"]:
             on_panel[p] += (m_c + n * br["mass_kg"]) / len(c["carried_by"])
 
@@ -282,7 +302,7 @@ def shell_loads(R: float, L: float, t_wall: float, wall: Material, ctx: Context)
     panel_rows = []
     for p in ctx.panels():
         m_p, n = on_panel[p["name"]], p["n_att"]
-        F = (nl * m_p / n, nl * m_p / n, na * m_p / n)
+        F = att_load(m_p, n)
         br = size_L_bracket(F, t_wall, wall, ctx)
         m_tot = m_p + n * br["mass_kg"]
         m_brackets += n * br["mass_kg"]
@@ -328,10 +348,14 @@ def converge(mat_name: str, pressurised: bool, ctx: Context,
     tank_best, _ = tank_attachments(ctx)
     history: list[Result] = []
     sl: Optional[Result] = None
+    m_shell = m_caps = 0.0
     converged = False
     for it in range(1, cv["max_iterations"] + 1):
         m_total = m_fixed + m_struct
-        F_comp = sl["Bz_N"] if (s["compressive_load"] == "Bz" and sl) else ctx.n_axial * g0 * m_total
+        if s["compressive_load"] == "Bz" and sl:
+            F_comp = sl["Bz_N"] + ctx.n_axial * g0 * (m_shell + m_caps)   # + shell's own weight
+        else:
+            F_comp = ctx.n_axial * g0 * m_total
         M_bend = sl["M_base_Nm"] if (sl and s["include_lateral_bending"]) else 0.0
         t1, buck, driver = size_shell(R, L, F_comp, M_bend, pressurised, m, ctx)
         m_shell = 2 * math.pi * R * L * t1 * m["density"]
@@ -369,6 +393,11 @@ def validate(R: float, L: float, ctx: Context) -> list[str]:
         lo, hi = ctx.cfg["bounds"]["n_att_per_panel"]
         if not lo <= p["n_att"] <= hi:
             w.append(f"panel '{p['name']}': n_att = {p['n_att']} outside bounds [{lo}, {hi}]")
+    qual = ctx.cfg.get("material_scores", {})
+    for name in ctx.cfg["shell"]["materials"]:
+        for c, spec in ctx.cfg["tradeoff"]["criteria"].items():
+            if spec["kind"] == "qualitative" and c not in qual.get(name, {}):
+                w.append(f"material_scores: '{name}' has no '{c}' score (its trade-off total becomes nan)")
     if ctx.cfg["propellant_tanks"]["R_m"] >= R:
         w.append(f"tank radius {ctx.cfg['propellant_tanks']['R_m']} m does not fit in shell radius {R:.2f} m")
     lv = ctx.cfg["launcher"]
@@ -400,31 +429,45 @@ def check_bounds(r: Result, ctx: Context) -> dict[str, Result]:
             for k in ("R_m", "L_m", "t1_m")}
 
 
-def sweep_radius(ctx: Context) -> list[Result]:
-    sw = ctx.cfg["radius_sweep"]
-    s = ctx.cfg["shell"]
-    V = math.pi * s["R_m"] ** 2 * s["L_m"]
+def sweep_radius(cfg: Config) -> list[Result]:
+    """Baseline material, R varied. With keep_internal_volume, L = V / (pi R^2) and the
+    panel positions z_m are scaled by L / L0 so the layout stays inside the shell."""
+    sw, s, bl, b = cfg["radius_sweep"], cfg["shell"], cfg["baseline"], cfg["bounds"]
+    L0 = s["L_m"]
+    V = math.pi * s["R_m"] ** 2 * L0
     rows = []
     for R in expand(sw["R_m"]):
-        L = V / (math.pi * R ** 2) if sw["keep_internal_volume"] else s["L_m"]
-        if ctx.cfg["propellant_tanks"]["R_m"] >= R:
+        L = V / (math.pi * R ** 2) if sw["keep_internal_volume"] else L0
+        c2 = copy.deepcopy(cfg)
+        for p in c2["transverse_panels"]["list"]:
+            p["z_m"] *= L / L0
+        ctx = Context(c2)
+        problems = [x for x in validate(R, L, ctx) if "material_scores" not in x]
+        for key, val in (("R_m", R), ("L_m", L)):
+            if not b[key][0] <= val <= b[key][1]:
+                problems.append(f"{key} = {val:.3f} outside bounds {b[key]}")
+        if cfg["propellant_tanks"]["R_m"] >= R:
+            rows.append(dict(R_m=R, L_m=L, t1_m=None, m_struct_kg=None, driver="-", MS_shell=None,
+                             converged=False, feasible=False, problems=problems))
             continue
-        r = converge(sw["material"], sw["pressurised"], ctx, R, L)
+        r = converge(bl["material"], bl["pressurised"], ctx, R, L)
+        hard = [x for x in problems if "launch adapter" not in x]       # adapter mismatch = note only
         rows.append(dict(R_m=R, L_m=L, t1_m=r["t1_m"], m_struct_kg=r["m_struct_kg"], driver=r["driver"],
-                         MS_shell=r["buckling"]["MS_shell"], fits=not [x for x in validate(R, L, ctx) if "outside" in x]))
+                         MS_shell=r["buckling"]["MS_shell"], converged=r["converged"],
+                         feasible=not hard and r["converged"], problems=problems))
     return rows
 
 
 def sensitivity(cfg: Config) -> list[Result]:
-    s = cfg["sensitivity"]
-    base = converge(s["material"], s["pressurised"], Context(cfg))["m_struct_kg"]
+    s, bl = cfg["sensitivity"], cfg["baseline"]
+    base = converge(bl["material"], bl["pressurised"], Context(cfg))["m_struct_kg"]
     rows = []
     for path in s["parameters"]:
         out = []
         for f in (1 - s["delta_fraction"], 1 + s["delta_fraction"]):
             c2 = copy.deepcopy(cfg)
             set_path(c2, path, get_path(cfg, path) * f)
-            out.append(converge(s["material"], s["pressurised"], Context(c2))["m_struct_kg"])
+            out.append(converge(bl["material"], bl["pressurised"], Context(c2))["m_struct_kg"])
         rows.append(dict(parameter=path, base_kg=base, low_kg=out[0], high_kg=out[1],
                          low_pct=(out[0] / base - 1) * 100, high_pct=(out[1] / base - 1) * 100))
     return rows
@@ -459,58 +502,112 @@ def tradeoff(results: list[Result], ctx: Context) -> list[Result]:
 # 5.7 Meteoroids / orbital debris
 # ======================================================================================
 
-def penetration(ctx: Context) -> list[Result]:
-    K = ctx.cfg["debris"]["K"]
+PEN_EXP_M, PEN_EXP_V, PEN_EXP_RHO = 0.352, 0.875, 0.167   # brief: t = K m^0.352 v^0.875 rho^0.167
+
+
+def penetration_K(wall_material: str, ctx: Context) -> float:
+    """K depends on the TARGET (wall) material; debris.K_by_material overrides debris.K."""
+    d = ctx.cfg["debris"]
+    return d.get("K_by_material", {}).get(wall_material, d["K"])
+
+
+def penetration_depth(d_m: float, rho_gcm3: float, v_kms: float, K: float) -> tuple[float, float]:
+    """(particle mass [g], penetration depth [m]); equation in g, km/s, g/cm3 -> cm."""
+    m_g = rho_gcm3 * math.pi / 6 * (d_m * 100) ** 3
+    t_cm = K * m_g ** PEN_EXP_M * v_kms ** PEN_EXP_V * rho_gcm3 ** PEN_EXP_RHO
+    return m_g, t_cm / 100
+
+
+def critical_diameter(t_m: float, rho_gcm3: float, v_kms: float, K: float) -> float:
+    """Smallest particle diameter [m] that just penetrates a wall of thickness t_m
+    (penetration_depth inverted for d)."""
+    m_g = (t_m * 100 / (K * v_kms ** PEN_EXP_V * rho_gcm3 ** PEN_EXP_RHO)) ** (1 / PEN_EXP_M)
+    return (6 * m_g / (math.pi * rho_gcm3)) ** (1 / 3) / 100
+
+
+def penetration(t_wall: float, wall_material: str, ctx: Context) -> list[Result]:
+    K = penetration_K(wall_material, ctx)
     rows = []
     for p in ctx.cfg["debris"]["particles"]:
-        m_g = p["rho_gcm3"] * 4 / 3 * math.pi * (p["d_m"] * 100 / 2) ** 3
-        t_cm = K * m_g ** 0.352 * p["v_kms"] ** 0.875 * p["rho_gcm3"] ** 0.167
-        rows.append(dict(name=p["name"], mass_g=m_g, t_m=t_cm / 100))
+        m_g, t = penetration_depth(p["d_m"], p["rho_gcm3"], p["v_kms"], K)
+        rows.append(dict(name=p["name"], d_m=p["d_m"], mass_g=m_g, t_m=t, penetrates=t > t_wall,
+                         d_crit_m=critical_diameter(t_wall, p["rho_gcm3"], p["v_kms"], K)))
     return rows
 
 
-def impact_risk(ctx: Context) -> Optional[Result]:
-    """N = flux A T, P(>= 1 impact) = 1 - exp(-N) (Poisson)."""
-    d = ctx.cfg["debris"]
-    path = os.path.join(ctx.cfg["base_dir"], d["flux_csv"])
+def load_flux(ctx: Context) -> Optional[tuple[np.ndarray, np.ndarray]]:
+    """Cumulative flux curve (diameter_m, flux >= d per m2 per yr), sorted by diameter."""
+    path = os.path.join(ctx.cfg["base_dir"], ctx.cfg["debris"]["flux_csv"])
     if not os.path.exists(path):
         return None
-    with open(path) as f:
-        data = [r for r in csv.DictReader(f) if r.get("diameter_m")]
+    with open(path, newline="") as f:
+        data = [(float(r["diameter_m"]), float(r["flux_per_m2_per_yr"]))
+                for r in csv.DictReader(f) if r.get("diameter_m", "").strip()]
     if not data:
         return None
+    data.sort()
+    return np.array([d for d, _ in data]), np.array([fl for _, fl in data])
+
+
+def flux_at(d_m: float, curve: tuple[np.ndarray, np.ndarray]) -> tuple[float, bool]:
+    """Log-log interpolation of the cumulative flux. Returns (flux, inside_data_range);
+    outside the range the nearest end value is used."""
+    d, fl = curve
+    inside = d[0] <= d_m <= d[-1]
+    if len(d) == 1:
+        return float(fl[0]), inside
+    pos = fl > 0
+    if pos.sum() < 2:
+        return float(np.interp(d_m, d, fl)), inside
+    lf = np.interp(math.log10(d_m), np.log10(d[pos]), np.log10(fl[pos]))
+    return float(10 ** lf), inside
+
+
+def impact_risk(penet: list[Result], ctx: Context) -> Optional[Result]:
+    """N = flux(d >= d) A T, P(>= 1) = 1 - exp(-N) (Poisson), both for the listed flux
+    diameters and for the critical (just penetrating) diameter of every particle type."""
+    curve = load_flux(ctx)
+    if curve is None:
+        return None
+    d = ctx.cfg["debris"]
     s = ctx.cfg["shell"]
     A = d["exposed_area_m2"] or 2 * math.pi * s["R_m"] * s["L_m"]
     T = ctx.cfg["mission"]["mission_duration_yr"]
-    rows = [dict(d_m=float(r["diameter_m"]), N=float(r["flux_per_m2_per_yr"]) * A * T) for r in data]
-    for r in rows:
-        r["P_hit"] = 1 - math.exp(-r["N"])
-    return dict(A_m2=A, T_yr=T, rows=rows)
+    rows = [dict(d_m=float(x), N=float(fl) * A * T, P_hit=1 - math.exp(-float(fl) * A * T))
+            for x, fl in zip(*curve)]
+    pen = []
+    for p in penet:
+        fl, inside = flux_at(p["d_crit_m"], curve)
+        N = fl * A * T
+        pen.append(dict(name=p["name"], d_crit_m=p["d_crit_m"], N=N, P_pen=1 - math.exp(-N),
+                        extrapolated=not inside))
+    return dict(A_m2=A, T_yr=T, rows=rows, penetration=pen)
 
 
 # ======================================================================================
 # Plots
 # ======================================================================================
 
-def make_plots(results: list[Result], sweep: list[Result], ctx: Context, out_dir: str) -> list[str]:
+def make_plots(results: list[Result], base: Result, sweep: list[Result], ctx: Context,
+               out_dir: str) -> list[str]:
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError:
+        print("  matplotlib not installed -> no figures")
         return []
     s = ctx.cfg["shell"]
     files = []
-    r0 = results[0]
-    m = ctx.mats[r0["material"]]
+    m = ctx.mats[base["material"]]
 
     fig, ax = plt.subplots(figsize=(6, 4))
     dps = np.linspace(0, s["p_internal_Pa"], 80)
     for f in (1, 1.5, 2):
-        t = f * r0["t1_m"]
+        t = f * base["t1_m"]
         ax.plot(dps / 1e5, [sigma_shell(s["R_m"], t, s["L_m"], p, m) / 1e6 for p in dps], label=f"t1 = {t*1e3:.2f} mm")
     ax.set(xlabel="pressure difference [bar]", ylabel="shell buckling stress [MPa]",
-           title=f"Effect of internal pressure ({r0['material']})")
+           title=f"Effect of internal pressure ({base['material']})")
     ax.grid(True); ax.legend(); fig.tight_layout()
     files.append(os.path.join(out_dir, "pressure_effect.png")); fig.savefig(files[-1], dpi=200); plt.close(fig)
 
@@ -525,12 +622,19 @@ def make_plots(results: list[Result], sweep: list[Result], ctx: Context, out_dir
     ax.set(ylabel="structure mass [kg]"); ax.grid(True, axis="y"); ax.legend(); fig.tight_layout()
     files.append(os.path.join(out_dir, "material_comparison.png")); fig.savefig(files[-1], dpi=200); plt.close(fig)
 
-    if sweep:
+    done = [r for r in sweep if r["m_struct_kg"] is not None]
+    if done:
         fig, ax = plt.subplots(figsize=(6, 4))
-        ax.plot([r["R_m"] for r in sweep], [r["m_struct_kg"] for r in sweep], "o-")
+        ok = [r for r in done if r["feasible"]]
+        bad = [r for r in done if not r["feasible"]]
+        ax.plot([r["R_m"] for r in done], [r["m_struct_kg"] for r in done], "-", color="0.6")
+        ax.plot([r["R_m"] for r in ok], [r["m_struct_kg"] for r in ok], "o", label="feasible")
+        if bad:
+            ax.plot([r["R_m"] for r in bad], [r["m_struct_kg"] for r in bad], "x", label="violates a check")
+        ax.axvline(s["R_m"], ls="--", color="0.4", lw=1, label="design R")
         ax.set(xlabel="shell radius R [m]", ylabel="structure mass [kg]",
-               title=f"Radius sweep ({ctx.cfg['radius_sweep']['material']})")
-        ax.grid(True); fig.tight_layout()
+               title=f"Radius sweep ({base['material']})")
+        ax.grid(True); ax.legend(); fig.tight_layout()
         files.append(os.path.join(out_dir, "radius_sweep.png")); fig.savefig(files[-1], dpi=200); plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(6, 4))
@@ -569,13 +673,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "wp5_design.json"))
     ap.add_argument("--out", help="output directory (overrides analysis_options.output_dir)")
     ap.add_argument("--no-plots", action="store_true")
+    ap.add_argument("--allow-fallback", action="store_true",
+                    help="use the PLACEHOLDER wp4.fallback values if wp4/config.py or "
+                         "wp4/results/summary.json cannot be used (default: stop)")
     a = ap.parse_args(argv)
 
-    cfg = load_config(a.config)
+    cfg = load_config(a.config, allow_fallback=a.allow_fallback)
     ctx = Context(cfg)
     out_dir = a.out or os.path.join(cfg["base_dir"], cfg["analysis_options"].get("output_dir", "results"))
     os.makedirs(out_dir, exist_ok=True)
     s = cfg["shell"]
+    bl = cfg["baseline"]
 
     res: Result = dict(load_warnings=cfg["load_warnings"], wp4=ctx.wp4,
                        SF=dict(mechanical=ctx.SF, buckling=ctx.SF_buckling, pressure=ctx.SF_pressure),
@@ -589,34 +697,41 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print("Converging every material, with and without pressure ...")
     results = [converge(name, p, ctx) for name in s["materials"] for p in (True, False)]
     res["designs"] = results
-    first = next(r for r in results if not r["pressurised"])
-    res["wp4_consistency"] = wp4_consistency(first, ctx)
-    res["bounds"] = check_bounds(first, ctx)
+    res["validation"] += [f"{r['material']} ({'5 bar' if r['pressurised'] else 'no pressure'}): mass loop "
+                          f"did NOT converge in {len(r['history'])} iterations" for r in results if not r["converged"]]
+    base = next(r for r in results if r["material"] == bl["material"] and r["pressurised"] == bl["pressurised"])
+    res["baseline"] = base
+    res["wp4_consistency"] = wp4_consistency(base, ctx)
+    res["bounds"] = check_bounds(base, ctx)
     res["tradeoff"] = tradeoff(results, ctx)
-    res["sweep"] = sweep_radius(ctx) if cfg["radius_sweep"]["enabled"] else []
+    print("Radius sweep ...")
+    res["sweep"] = sweep_radius(cfg) if cfg["radius_sweep"]["enabled"] else []
     print("Sensitivity analysis ...")
     res["sensitivity"] = sensitivity(cfg)
-    res["penetration"] = penetration(ctx)
-    res["impact"] = impact_risk(ctx)
+    res["penetration"] = penetration(base["t1_m"], base["material"], ctx)
+    res["impact"] = impact_risk(res["penetration"], ctx)
 
     plots = []
     if cfg["analysis_options"].get("plots", True) and not a.no_plots:
-        plots = make_plots(results, res["sweep"], ctx, out_dir)
+        plots = make_plots(results, base, res["sweep"], ctx, out_dir)
     res["plots"] = [os.path.basename(p) for p in plots]
 
-    with open(os.path.join(out_dir, "report_wp5.md"), "w") as f:
+    with open(os.path.join(out_dir, "report_wp5.md"), "w", encoding="utf8") as f:
         f.write(report_md(res, ctx))
     with open(os.path.join(out_dir, "materials.csv"), "w", newline="") as f:
         wr = csv.writer(f)
-        wr.writerow(["material", "pressurised", "t1_mm", "driver", "MS_euler", "MS_shell", "m_struct_kg", "m_total_kg"])
+        wr.writerow(["material", "pressurised", "t1_mm", "driver", "MS_pressure", "MS_euler", "MS_shell",
+                     "m_struct_kg", "m_total_kg", "converged"])
         for r in results:
+            b = r["buckling"]
             wr.writerow([r["material"], r["pressurised"], round(r["t1_m"] * 1e3, 3), r["driver"],
-                         round(r["buckling"]["MS_euler"], 3), round(r["buckling"]["MS_shell"], 4),
-                         round(r["m_struct_kg"], 3), round(r["m_total_kg"], 2)])
+                         round(b["MS_pressure"], 3), round(b["MS_euler"], 3), round(b["MS_shell"], 4),
+                         round(r["m_struct_kg"], 3), round(r["m_total_kg"], 2), r["converged"]])
     slim = copy.deepcopy(res)
     for r in slim["designs"]:
         r["loads"] = {k: v for k, v in r["loads"].items() if k not in ("panels", "closing")}
-    with open(os.path.join(out_dir, "summary.json"), "w") as f:
+    slim["baseline"] = {k: v for k, v in res["baseline"].items() if k != "history"}
+    with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf8") as f:
         json.dump(json_safe(slim), f, indent=2)
     print_summary(res, ctx)
     print(f"\nOutputs written to {os.path.abspath(out_dir)}")

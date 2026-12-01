@@ -85,11 +85,27 @@ def _import_wp4_config(path: str):
     return mod
 
 
-def link_wp4(cfg: Config, base: str, warnings: list[str]) -> None:
-    """Copy everything WP5 needs from the WP4 files into cfg['wp4_resolved']."""
+def link_wp4(cfg: Config, base: str, warnings: list[str], allow_fallback: bool = False) -> None:
+    """Copy everything WP5 needs from the WP4 files into cfg['wp4_resolved'].
+
+    design_space.json is always required. If wp4/config.py or wp4/results/summary.json
+    cannot be used, the tool STOPS unless allow_fallback is True (then the placeholder
+    values in wp4.fallback are used and every substitution is listed as a warning, so a
+    report can never silently contain placeholder WP4 numbers).
+    """
     w = cfg["wp4"]
     fb = w["fallback"]
-    res: Result = dict(source="fallback values in wp5_design.json")
+    res: Result = dict(fallbacks_used=[])
+
+    def fallback(what: str, why: str) -> None:
+        msg = f"{what}: {why}"
+        if not allow_fallback:
+            sys.exit(f"WP4 link failed - {msg}\n"
+                     "Fix the WP4 files / paths in wp5_design.json -> 'wp4', or run with "
+                     "--allow-fallback to use the PLACEHOLDER values in wp4.fallback.")
+        res["fallbacks_used"].append(what)
+        warnings.append(f"PLACEHOLDER WP4 VALUE USED - {msg}")
+
     cfg_path = os.path.normpath(os.path.join(base, w["config_path"]))
     if not os.path.exists(cfg_path):
         sys.exit("WP5 needs the WP4 design_space.json for materials, fasteners and safety factors.\n"
@@ -119,12 +135,14 @@ def link_wp4(cfg: Config, base: str, warnings: list[str]) -> None:
     ax = w["launch_axis_index"]
     acc = [np.array(c["accel_g"], float) for c in L4["load_cases"]
            if c.get("enabled", True) and "accel_g" in c]
+    if w["use_wp4_launch_loads"] and not acc:
+        fallback(f"launch accelerations ({fb['n_axial_g']} g / {fb['n_lateral_g']} g)",
+                 "no enabled WP4 load case has 'accel_g'")
     if acc:
         res["n_axial_g"] = float(max(abs(a[ax]) for a in acc))
         res["n_lateral_g"] = float(max(np.hypot(*[a[i] for i in range(3) if i != ax]) for a in acc))
     else:
         res["n_axial_g"], res["n_lateral_g"] = fb["n_axial_g"], fb["n_lateral_g"]
-        warnings.append("no WP4 load case with accel_g -> launch accelerations from fallback")
     if w["use_wp4_launch_loads"]:
         cfg["launcher"]["n_axial_g"] = res["n_axial_g"]
         cfg["launcher"]["n_lateral_g"] = res["n_lateral_g"]
@@ -139,9 +157,10 @@ def link_wp4(cfg: Config, base: str, warnings: list[str]) -> None:
         res["resultant_N"] = float(R[i])
         res["resultant_case"] = labels[i]
         res["F1_max_N"] = float(max(f for _, f in F1_info)) if F1_info else 0.0
-    except Exception as e:                                       # noqa: BLE001
+    except Exception as e:                                       # noqa: BLE001  (any WP4 error)
         res["resultant_N"] = fb["resultant_N"]
-        warnings.append(f"could not use {w['config_module']} ({e}) -> WP4 resultant from fallback")
+        fallback(f"WP4 interface resultant ({fb['resultant_N']} N)",
+                 f"could not use {mod_path}: {type(e).__name__}: {e}")
 
     # mass of one WP4 fitting (step 4 of 5.4)
     sum_path = os.path.normpath(os.path.join(base, w["summary_path"]))
@@ -155,11 +174,13 @@ def link_wp4(cfg: Config, base: str, warnings: list[str]) -> None:
         res["wp4_min_MS"] = min(v for v in top["MS"].values() if v is not None)
     except FileNotFoundError:
         res["mass_per_fitting_kg"] = fb["mass_per_fitting_kg"]
-        warnings.append(f"WP4 summary not found ({w['summary_path']}): run wp4_tool.py first. "
-                        f"Using fallback fitting mass {fb['mass_per_fitting_kg']} kg")
-    except KeyError:
+        fallback(f"WP4 fitting mass ({fb['mass_per_fitting_kg']} kg)",
+                 f"{sum_path} not found - run wp4_tool.py first")
+    except (KeyError, IndexError, TypeError, ValueError) as e:
         res["mass_per_fitting_kg"] = fb["mass_per_fitting_kg"]
-        warnings.append(f"lug material '{lm}' has no feasible design in the WP4 summary -> fallback fitting mass")
+        fallback(f"WP4 fitting mass ({fb['mass_per_fitting_kg']} kg)",
+                 f"no usable design for lug material '{lm}' in {sum_path} ({type(e).__name__}: {e}); "
+                 f"check wp4.lug_material")
     cfg["wp4_resolved"] = res
 
 
@@ -167,12 +188,12 @@ def link_wp4(cfg: Config, base: str, warnings: list[str]) -> None:
 # Load + validate
 # ======================================================================================
 
-def load_config(path: str) -> Config:
+def load_config(path: str, allow_fallback: bool = False) -> Config:
     base = os.path.dirname(os.path.abspath(path))
     with open(path) as f:
         cfg: Config = strip_notes(json.load(f))
     warnings: list[str] = []
-    link_wp4(cfg, base, warnings)
+    link_wp4(cfg, base, warnings, allow_fallback)
 
     # extra WP5 materials (WP4 wins on a name clash)
     for name, m in cfg.get("extra_materials", {}).items():
@@ -202,9 +223,14 @@ def load_config(path: str) -> Config:
     for s in la["fastener_sizes"]:
         if s not in cfg["fasteners"]["catalogue"]:
             problems.append(f"fastener size '{s}' not in the WP4 catalogue")
-    for key in ("radius_sweep", "sensitivity"):
-        if cfg[key]["material"] not in mats:
-            problems.append(f"{key}.material '{cfg[key]['material']}' is not defined")
+    if cfg["baseline"]["material"] not in cfg["shell"]["materials"]:
+        problems.append(f"baseline.material '{cfg['baseline']['material']}' must be one of shell.materials")
+    fm = mats.get(la["fastener_material"], {})
+    if fm and not (fm.get("Fty") or fm.get("Ftu")):
+        problems.append(f"fastener material '{la['fastener_material']}' needs Fty (bolt tension / shear check)")
+    wsum = sum(c["weight"] for c in cfg["tradeoff"]["criteria"].values())
+    if abs(wsum - 1) > 1e-6:
+        problems.append(f"tradeoff weights sum to {wsum:.3f}, must be 1")
     if problems:
         sys.exit("Input errors:\n  " + "\n  ".join(problems))
     cfg["load_warnings"] = warnings

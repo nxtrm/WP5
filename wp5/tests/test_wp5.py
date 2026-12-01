@@ -1,0 +1,206 @@
+"""Tests for the WP5 tool. Run from the repo root or wp5/:  python -m pytest wp5/tests
+
+Uses tests/fixtures/wp4 (TEST DATA, not the real WP4 inputs) so the tests do not
+depend on the WP4 team's files.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+import os
+import sys
+
+import numpy as np
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WP5 = os.path.dirname(HERE)
+sys.path.insert(0, WP5)
+
+import wp5_config as C  # noqa: E402
+import wp5_tool as T    # noqa: E402
+
+FIX = os.path.join(HERE, "fixtures", "wp4")
+
+
+def write_design(tmp_path, **wp4_paths) -> str:
+    """Copy wp5_design.json into tmp_path with the wp4 paths pointing at the fixtures."""
+    with open(os.path.join(WP5, "wp5_design.json")) as f:
+        d = json.load(f)
+    d["wp4"].update(config_path=os.path.join(FIX, "design_space.json"),
+                    config_module=os.path.join(FIX, "config.py"),
+                    summary_path=os.path.join(FIX, "results", "summary.json"))
+    d["wp4"].update(wp4_paths)
+    p = tmp_path / "wp5_design.json"
+    p.write_text(json.dumps(d))
+    return str(p)
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    return C.load_config(write_design(tmp_path))
+
+
+@pytest.fixture
+def ctx(cfg):
+    return C.Context(cfg)
+
+
+# --------------------------------------------------------------------------- WP4 link
+
+def test_wp4_link_reads_all_values(cfg):
+    w = cfg["wp4_resolved"]
+    assert w["fallbacks_used"] == []
+    assert w["resultant_N"] == pytest.approx(math.sqrt(1000**2 + 1500**2 + 2000**2))
+    assert w["resultant_case"] == "LC1"
+    assert w["mass_per_fitting_kg"] == 0.120
+    assert w["wp4_min_MS"] == 0.1                       # None entries skipped
+    assert cfg["launcher"]["n_axial_g"] == 6.0          # accel_g[2]
+    assert cfg["launcher"]["n_lateral_g"] == pytest.approx(math.hypot(1.0, 1.5))
+
+
+def test_missing_wp4_module_stops_by_default(tmp_path):
+    p = write_design(tmp_path, config_module="does_not_exist.py")
+    with pytest.raises(SystemExit, match="--allow-fallback"):
+        C.load_config(p)
+
+
+def test_missing_wp4_module_with_fallback_is_flagged(tmp_path):
+    p = write_design(tmp_path, config_module="does_not_exist.py")
+    cfg = C.load_config(p, allow_fallback=True)
+    w = cfg["wp4_resolved"]
+    assert w["resultant_N"] == cfg["wp4"]["fallback"]["resultant_N"]
+    assert len(w["fallbacks_used"]) == 1
+    assert any("PLACEHOLDER" in x for x in cfg["load_warnings"])
+
+
+@pytest.mark.parametrize("summary", [{}, {"Al7075-T6": {"top": []}}])
+def test_unusable_wp4_summary_stops(tmp_path, summary):
+    s = tmp_path / "summary.json"
+    s.write_text(json.dumps(summary))
+    with pytest.raises(SystemExit, match="lug material"):
+        C.load_config(write_design(tmp_path, summary_path=str(s)))
+
+
+def test_baseline_must_be_a_shell_material(tmp_path):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    d["baseline"]["material"] = "Unobtainium"
+    open(p, "w").write(json.dumps(d))
+    with pytest.raises(SystemExit, match="baseline.material"):
+        C.load_config(p)
+
+
+# --------------------------------------------------------------------------- hand calculations
+
+def test_hoop_thickness(ctx):
+    m = ctx.mats["Al7075-T73"]
+    p = ctx.SF_pressure * ctx.cfg["shell"]["p_internal_Pa"]
+    assert T.t_pressure(0.5, m, ctx) == pytest.approx(p * 0.5 / m["Fty"])
+
+
+def test_euler_thin_tube():
+    m = {"E": 70e9}
+    # I/A = R^2/2 -> sigma = pi^2 E R^2 / (2 L^2)
+    assert T.sigma_euler(0.5, 1e-3, 2.0, m) == pytest.approx(math.pi**2 * 70e9 * 0.25 / 8)
+
+
+def test_k_min_is_minimum_of_eq_4_4():
+    m = {"nu": 0.33}
+    R, t, L = 0.5, 1e-3, 1.6
+    k, lam = T.k_min(R, t, L, m)
+    c = 12 * L**4 * (1 - 0.33**2) / (math.pi**4 * R**2 * t**2)
+    lams = np.linspace(1, 3 * lam, 20000)
+    assert k == pytest.approx(min(lams + c / lams), rel=1e-6)
+
+
+def test_pressure_raises_shell_buckling_stress():
+    m = {"E": 70e9, "nu": 0.33}
+    assert T.sigma_shell(0.5, 1e-3, 1.6, 4e5, m) > T.sigma_shell(0.5, 1e-3, 1.6, 0.0, m)
+
+
+def test_critical_diameter_inverts_penetration():
+    t = 1.5e-3
+    d = T.critical_diameter(t, 2.7, 8.0, 0.7)
+    assert T.penetration_depth(d, 2.7, 8.0, 0.7)[1] == pytest.approx(t)
+
+
+def test_flux_loglog_interpolation_is_exact_for_power_law():
+    d = np.array([1e-4, 1e-3, 1e-2])
+    fl = 1e-6 * d ** -2.5
+    f, inside = T.flux_at(3e-4, (d, fl))
+    assert inside and f == pytest.approx(1e-6 * 3e-4 ** -2.5)
+    assert not T.flux_at(1e-5, (d, fl))[1]
+
+
+def test_sandwich_mass(ctx):
+    s = ctx.cfg["sandwich"]
+    expect = 2 * 2 * 0.19805e-3 * 1611.0 + 0.015 * 48.2
+    assert T.sandwich_mass_per_m2(ctx) == pytest.approx(expect)
+    assert s["n_layers_per_face"] == 2
+
+
+# --------------------------------------------------------------------------- sizing
+
+def test_bracket_passes_every_check_including_bolt(ctx):
+    br = T.size_L_bracket((600.0, 1200.0, 2000.0), 1e-3, ctx.mats["Al7075-T73"], ctx)
+    for k, v in br.items():
+        if k.startswith("MS_"):
+            assert v >= 0, k
+
+
+def test_radial_peak_factor_doubles_radial_load(cfg):
+    lo = T.shell_loads(0.5, 1.6, 1e-3, cfg["materials"]["Al7075-T73"], C.Context(cfg))
+    ft, fr, _ = lo["panels"][0]["F_att_N"]
+    assert fr == pytest.approx(cfg["l_attachments"]["radial_peak_factor"] * ft)
+
+
+def test_converge_meets_all_margins(ctx):
+    r = T.converge("Al7075-T73", True, ctx)
+    b = r["buckling"]
+    assert r["converged"]
+    assert min(b["MS_euler"], b["MS_shell"], b["MS_pressure"]) >= 0
+    assert r["t1_m"] >= ctx.cfg["shell"]["t_min_gauge_m"] - 1e-12
+
+
+def test_buckling_drives_when_gauge_is_thin(cfg):
+    c = copy.deepcopy(cfg)
+    c["shell"]["t_min_gauge_m"] = 2e-4
+    c["launcher"]["n_axial_g"] = 12.0
+    r = T.converge("Al7075-T73", False, C.Context(c))
+    assert r["driver"] == "buckling" and r["converged"]
+    assert 0 <= r["buckling"]["MS_shell"] < 0.1          # thinnest passing step
+
+
+def test_sweep_keeps_panels_inside_shell(cfg):
+    for row in T.sweep_radius(cfg):
+        assert not any("outside the shell" in p for p in row["problems"])
+
+
+# --------------------------------------------------------------------------- end to end
+
+def test_main_writes_all_outputs(tmp_path):
+    out = tmp_path / "out"
+    assert T.main([write_design(tmp_path), "--out", str(out), "--no-plots"]) == 0
+    for f in ("report_wp5.md", "summary.json", "materials.csv"):
+        assert (out / f).exists()
+    s = json.loads((out / "summary.json").read_text())
+    assert s["baseline"]["material"] == json.load(open(os.path.join(WP5, "wp5_design.json")))["baseline"]["material"]
+    rep = (out / "report_wp5.md").read_text()
+    assert "NOT FOR SUBMISSION" not in rep
+
+
+def test_main_with_flux_reports_penetration_probability(tmp_path):
+    p = write_design(tmp_path)
+    d = np.logspace(-5, -2, 7)
+    (tmp_path / "data").mkdir()
+    with open(tmp_path / "data" / "debris_flux.csv", "w") as f:
+        f.write("diameter_m,flux_per_m2_per_yr\n")
+        f.writelines(f"{x},{1e-9 * x ** -2:.6e}\n" for x in d)
+    out = tmp_path / "out"
+    T.main([p, "--out", str(out), "--no-plots"])
+    s = json.loads((out / "summary.json").read_text())
+    pen = s["impact"]["penetration"]
+    assert len(pen) == 3 and all(0 < x["P_pen"] < 1 for x in pen)

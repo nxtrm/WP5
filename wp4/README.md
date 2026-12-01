@@ -13,3 +13,4 @@ If any file name or location differs, change the paths in `wp5/wp5_design.json -
 (`config_path`, `config_module`, `summary_path`) instead of editing the Python.
 
 Before running, see `../wp5/NOTES_FOR_WP4_TEAM.md` (the `"2024-T3"` name bug stops the tool).
+WP5 stops if `config.py` or `results/summary.json` cannot be used (`--allow-fallback` overrides this).
