@@ -12,8 +12,9 @@ AE2111-I WP5 - main structural shell (same structure as wp4/wp4_tool.py)
   5.7   penetration depth + impact probability from an ORDEM/MASTER flux file
 
 Every input lives in wp5_design.json. Shared data (materials, fasteners,
-safety factors, launch loads, solar array mass, WP4 fitting mass) is read from
-the WP4 files, see wp5_config.py.
+safety factors, launch loads, solar array mass, trade-off scores) is read from
+the WP4 files; the selected WP4 fitting is evaluated with WP4's own evaluate()
+and re-checked on the WP5 shell. See wp5_config.py.
 
 Run:  python wp5_tool.py [wp5_design.json] [--out DIR] [--no-plots] [--allow-fallback]
 Outputs (analysis_options.output_dir): report_wp5.md, summary.json,
@@ -35,7 +36,7 @@ from typing import Any, Optional, Sequence
 import numpy as np
 
 from wp5_config import (Config, Context, Material, Result, expand, g0, get_path,
-                        load_config, set_path)
+                        load_config, set_path, wp4_recheck_wall)
 
 # ======================================================================================
 # 5.2 Pressure: shell thickness and end caps
@@ -375,7 +376,14 @@ def converge(mat_name: str, pressurised: bool, ctx: Context,
                                closing_panels=sl["m_closing_kg"], L_brackets_and_bolts=sl["m_brackets_kg"],
                                tank_attachments=tank_best["m_all_kg"]),
                 n_tank_att=tank_best["n"], m_struct_kg=m_struct, m_total_kg=m_fixed + m_struct,
-                loads=sl, history=history)
+                cte_mismatch_lug=cte_mismatch_lug(mat_name, ctx), loads=sl, history=history)
+
+
+def cte_mismatch_lug(mat_name: str, ctx: Context) -> float:
+    """|alpha_shell - alpha_lug| in 1e-6/K: the WP4 back-up plate is bolted to this shell
+    (WP4 used the same criterion with the lug and the wall, 'cte_mismatch_wall')."""
+    lug = ctx.mats[ctx.cfg["wp4"]["lug_material"]]
+    return abs(ctx.mats[mat_name]["alpha"] - lug["alpha"]) * 1e6
 
 
 def validate(R: float, L: float, ctx: Context) -> list[str]:
@@ -393,11 +401,12 @@ def validate(R: float, L: float, ctx: Context) -> list[str]:
         lo, hi = ctx.cfg["bounds"]["n_att_per_panel"]
         if not lo <= p["n_att"] <= hi:
             w.append(f"panel '{p['name']}': n_att = {p['n_att']} outside bounds [{lo}, {hi}]")
-    qual = ctx.cfg.get("material_scores", {})
+    qual = ctx.cfg.get("tradeoff_scores", {})
     for name in ctx.cfg["shell"]["materials"]:
         for c, spec in ctx.cfg["tradeoff"]["criteria"].items():
             if spec["kind"] == "qualitative" and c not in qual.get(name, {}):
-                w.append(f"material_scores: '{name}' has no '{c}' score (its trade-off total becomes nan)")
+                w.append(f"trade-off score missing: '{name}' has no '{c}' score in WP4 qualitative_scores or "
+                         f"WP5 material_scores (its trade-off total becomes nan)")
     if ctx.cfg["propellant_tanks"]["R_m"] >= R:
         w.append(f"tank radius {ctx.cfg['propellant_tanks']['R_m']} m does not fit in shell radius {R:.2f} m")
     lv = ctx.cfg["launcher"]
@@ -411,16 +420,35 @@ def validate(R: float, L: float, ctx: Context) -> list[str]:
     return w
 
 
-def wp4_consistency(r: Result, ctx: Context) -> list[str]:
-    """WP4 assumed a wall material and thickness: that wall IS this shell."""
+def wp4_consistency(r: Result, ctx: Context, recheck: Optional[Result]) -> list[str]:
+    """WP4 assumed a wall material and thickness: that wall IS this shell. The selected WP4
+    fitting is re-evaluated with WP4's own code on the WP5 shell (wp4_recheck_wall)."""
     w = []
     wm, wt = ctx.wp4.get("wall_material"), ctx.wp4.get("wall_nominal_thickness_m")
     if wm and wm != r["material"]:
-        w.append(f"WP4 assumes wall material {wm}, WP5 shell is {r['material']} -> align and rerun WP4")
+        w.append(f"WP4 assumes wall material {wm}, WP5 baseline shell is {r['material']}")
     if wt and abs(wt - r["t1_m"]) > 1e-4:
-        w.append(f"WP4 assumes nominal wall {wt*1e3:.2f} mm, WP5 shell t1 = {r['t1_m']*1e3:.2f} mm "
-                 f"-> update wall.nominal_thickness_m in WP4 and rerun")
+        w.append(f"WP4 assumes nominal wall {wt*1e3:.2f} mm, WP5 baseline shell t1 = {r['t1_m']*1e3:.2f} mm")
+    if recheck is None:
+        if w:
+            w.append("WP4 code not linked (summary route) - the WP4 fitting could not be re-checked on the WP5 shell")
+        return w
+    if recheck["error"]:
+        w.append(f"WP4 fitting could not be re-checked on the WP5 shell: {recheck['error']}")
+    elif not recheck["feasible"]:
+        bad = {k: v for k, v in recheck["MS"].items() if v < 0}
+        w.append(f"the selected WP4 fitting FAILS on the WP5 shell ({r['material']}, t1 = {r['t1_m']*1e3:.2f} mm): "
+                 + ", ".join(f"{k} MS = {v:+.3f}" for k, v in bad.items()))
     return w
+
+
+def dry_mass_check(r: Result, ctx: Context) -> Optional[Result]:
+    """Converged dry mass (total - propellant) against the WP2 dry mass, if given."""
+    ref = ctx.cfg["mass_budget"].get("wp2_dry_mass_kg")
+    if not ref:
+        return None
+    dry = r["m_total_kg"] - ctx.cfg["mass_budget"]["propellant_kg"]
+    return dict(wp5_dry_kg=dry, wp2_dry_kg=ref, diff_pct=(dry / ref - 1) * 100)
 
 
 def check_bounds(r: Result, ctx: Context) -> dict[str, Result]:
@@ -442,7 +470,7 @@ def sweep_radius(cfg: Config) -> list[Result]:
         for p in c2["transverse_panels"]["list"]:
             p["z_m"] *= L / L0
         ctx = Context(c2)
-        problems = [x for x in validate(R, L, ctx) if "material_scores" not in x]
+        problems = [x for x in validate(R, L, ctx) if "trade-off score" not in x]
         for key, val in (("R_m", R), ("L_m", L)):
             if not b[key][0] <= val <= b[key][1]:
                 problems.append(f"{key} = {val:.3f} outside bounds {b[key]}")
@@ -477,7 +505,7 @@ def tradeoff(results: list[Result], ctx: Context) -> list[Result]:
     """Same scoring scheme as wp4_tool.tradeoff (linear 1-5 mapping, weighted sum)."""
     tc = ctx.cfg["tradeoff"]
     crit = tc["criteria"]
-    qual = ctx.cfg.get("material_scores", {})
+    qual = ctx.cfg.get("tradeoff_scores", {})
     rs = [r for r in results if r["pressurised"] == tc["pressurised"]]
     rows = []
     for r in rs:
@@ -686,7 +714,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     bl = cfg["baseline"]
 
     res: Result = dict(load_warnings=cfg["load_warnings"], wp4=ctx.wp4,
-                       SF=dict(mechanical=ctx.SF, buckling=ctx.SF_buckling, pressure=ctx.SF_pressure),
+                       SF=dict(DLL=ctx.DLL, joints=ctx.SF, buckling=ctx.SF_buckling, pressure=ctx.SF_pressure),
                        launch=dict(n_axial_g=ctx.n_axial, n_lateral_g=ctx.n_lateral))
     res["validation"] = validate(s["R_m"], s["L_m"], ctx)
     res["fixed_mass_kg"] = ctx.fixed_mass()
@@ -701,7 +729,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                           f"did NOT converge in {len(r['history'])} iterations" for r in results if not r["converged"]]
     base = next(r for r in results if r["material"] == bl["material"] and r["pressurised"] == bl["pressurised"])
     res["baseline"] = base
-    res["wp4_consistency"] = wp4_consistency(base, ctx)
+    print("Re-checking the selected WP4 fitting on the WP5 baseline shell ...")
+    res["wp4_recheck"] = wp4_recheck_wall(base["material"], base["t1_m"], ctx.mats)
+    res["wp4_consistency"] = wp4_consistency(base, ctx, res["wp4_recheck"])
+    res["dry_mass"] = dry_mass_check(base, ctx)
     res["bounds"] = check_bounds(base, ctx)
     res["tradeoff"] = tradeoff(results, ctx)
     print("Radius sweep ...")
@@ -721,12 +752,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     with open(os.path.join(out_dir, "materials.csv"), "w", newline="") as f:
         wr = csv.writer(f)
         wr.writerow(["material", "pressurised", "t1_mm", "driver", "MS_pressure", "MS_euler", "MS_shell",
-                     "m_struct_kg", "m_total_kg", "converged"])
+                     "m_struct_kg", "m_total_kg", "cte_mismatch_lug_1e-6_K", "converged"])
         for r in results:
             b = r["buckling"]
             wr.writerow([r["material"], r["pressurised"], round(r["t1_m"] * 1e3, 3), r["driver"],
                          round(b["MS_pressure"], 3), round(b["MS_euler"], 3), round(b["MS_shell"], 4),
-                         round(r["m_struct_kg"], 3), round(r["m_total_kg"], 2), r["converged"]])
+                         round(r["m_struct_kg"], 3), round(r["m_total_kg"], 2), round(r["cte_mismatch_lug"], 2),
+                         r["converged"]])
     slim = copy.deepcopy(res)
     for r in slim["designs"]:
         r["loads"] = {k: v for k, v in r["loads"].items() if k not in ("panels", "closing")}

@@ -6,14 +6,19 @@ All file I/O happens in load_config(). It returns a fully RESOLVED config dict
 sensitivity runs simple: deep-copy the resolved cfg, change one value, build a
 new Context.
 
-What is taken from WP4 (single source of truth):
+What is taken from WP4 (single source of truth, final WP4 = github.com/nxtrm/WP4):
   - materials, fasteners (catalogue, head type, engagement), safety factors
   - analysis_options.pull_through_shear_diameter / pull_through_criterion
   - launch accelerations (LC cases with accel_g)
-  - solar array / RTG mass and number of fittings
+  - solar array mass and number of fittings per array
   - WP4 interface load resultant (via wp4/config.py build_fitting_loads)
-  - mass of one WP4 fitting (wp4/results/summary.json)
+  - the SELECTED WP4 fitting (report Table 6.2), evaluated with WP4's own
+    wp4_tool.evaluate(): mass per fitting, margins of safety, feasibility
+  - trade-off scores (cost, manufacturability, galvanic corrosion)
   - wall material + nominal thickness (= the shell WP5 designs; consistency check)
+
+WP4 runtime objects (the imported modules and WP4's config) are kept in _WP4
+(module level), not in cfg, because cfg is deep-copied for the sensitivity runs.
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ import json
 import math
 import os
 import sys
-from typing import Any, Union
+from typing import Any, Optional, Union
 
 import numpy as np
 
@@ -77,22 +82,64 @@ def set_path(d: Config, path: str, value: Any) -> None:
 # WP4 link
 # ======================================================================================
 
-def _import_wp4_config(path: str):
-    """Import the colleagues' wp4/config.py under the name 'wp4_config' (no name clash)."""
-    spec = importlib.util.spec_from_file_location("wp4_config", path)
+# Runtime handles to the WP4 code (filled by link_wp4, used by wp4_recheck_wall).
+_WP4: dict[str, Any] = {}
+
+
+def _import_module(name: str, path: str):
+    """Import a .py file under a chosen module name (no clash with WP5 modules)."""
+    spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
+def _import_wp4_config(path: str):
+    """Import the colleagues' wp4/config.py under the name 'wp4_config'.
+    The final config.py loads its Bruhn curves from graphs/ next to itself on import."""
+    return _import_module("wp4_config", path)
+
+
+def _import_wp4_tool(path: str):
+    """Import wp4/wp4_tool.py. It does 'from config import *', so the wp4 folder must be
+    on sys.path while it loads; it is removed again afterwards."""
+    folder = os.path.dirname(path)
+    other_config = sys.modules.pop("config", None)     # make sure WP4's own config.py is used
+    sys.path.insert(0, folder)
+    try:
+        return _import_module("wp4_tool", path)
+    finally:
+        if sys.path and sys.path[0] == folder:
+            sys.path.pop(0)
+        sys.modules.pop("config", None)
+        if other_config is not None:
+            sys.modules["config"] = other_config
+
+
+def _resultant(loads: np.ndarray, labels: list[str]) -> tuple[float, str]:
+    """Largest |F| over WP4's per-fitting load vectors. Works for the old 4-column and the
+    final 6-column (Fx, Fy, Fz, Mx, My, Mz) format: only the 3 force columns are used."""
+    R = np.linalg.norm(np.asarray(loads, float)[:, :3], axis=1)
+    i = int(np.argmax(R))
+    return float(R[i]), labels[i]
+
+
+def _F1_max(F1_info: list) -> float:
+    """Largest couple force. Final WP4: (name, F1, F2) triples; older: (name, F1) pairs."""
+    vals = [abs(float(v)) for item in (F1_info or []) for v in list(item)[1:]]
+    return max(vals) if vals else 0.0
+
+
 def link_wp4(cfg: Config, base: str, warnings: list[str], allow_fallback: bool = False) -> None:
     """Copy everything WP5 needs from the WP4 files into cfg['wp4_resolved'].
 
-    design_space.json is always required. If wp4/config.py or wp4/results/summary.json
-    cannot be used, the tool STOPS unless allow_fallback is True (then the placeholder
-    values in wp4.fallback are used and every substitution is listed as a warning, so a
-    report can never silently contain placeholder WP4 numbers).
+    design_space.json is always required. If wp4/config.py, wp4/wp4_tool.py or (when
+    no selected_design is given) wp4/results/summary.json cannot be used, the tool
+    STOPS unless allow_fallback is True (then the placeholder values in wp4.fallback are
+    used and every substitution is listed as a warning, so a report can never silently
+    contain placeholder WP4 numbers).
     """
+    _WP4.clear()
     w = cfg["wp4"]
     fb = w["fallback"]
     res: Result = dict(fallbacks_used=[])
@@ -125,11 +172,14 @@ def link_wp4(cfg: Config, base: str, warnings: list[str], allow_fallback: bool =
     cfg["analysis_options"]["pull_through_criterion"] = ao.get("pull_through_criterion", "shear")
     res["wall_material"] = wp4["wall"]["material"]
     res["wall_nominal_thickness_m"] = wp4["wall"]["nominal_thickness_m"]
+    t4 = wp4.get("tradeoff", {})
+    res["tradeoff_weights"] = {c: s["weight"] for c, s in t4.get("criteria", {}).items()}
+    res["qualitative_scores"] = copy.deepcopy(t4.get("qualitative_scores", {}))
 
-    # solar array / RTG
+    # solar array
     L4 = wp4["loads"]
     res["system_mass_kg"] = L4["system_mass_kg"]
-    res["n_fittings_per_unit"] = L4["n_fittings"]
+    res["n_fittings_per_unit"] = L4.get("n_fittings", 1)
 
     # launch accelerations from the accel_g load cases
     ax = w["launch_axis_index"]
@@ -152,25 +202,76 @@ def link_wp4(cfg: Config, base: str, warnings: list[str], allow_fallback: bool =
     try:
         wp4cfg = _import_wp4_config(mod_path)
         _, loads, labels, _, F1_info = wp4cfg.build_fitting_loads(wp4)
-        R = np.linalg.norm(loads[:, :3], axis=1)
-        i = int(np.argmax(R))
-        res["resultant_N"] = float(R[i])
-        res["resultant_case"] = labels[i]
-        res["F1_max_N"] = float(max(f for _, f in F1_info)) if F1_info else 0.0
+        res["resultant_N"], res["resultant_case"] = _resultant(loads, labels)
+        res["n_load_vectors"] = int(len(loads))
+        res["F1_max_N"] = _F1_max(F1_info)
     except Exception as e:                                       # noqa: BLE001  (any WP4 error)
         res["resultant_N"] = fb["resultant_N"]
         fallback(f"WP4 interface resultant ({fb['resultant_N']} N)",
                  f"could not use {mod_path}: {type(e).__name__}: {e}")
 
-    # mass of one WP4 fitting (step 4 of 5.4)
+    # the selected WP4 fitting (step 4 of 5.4)
+    sel = w.get("selected_design")
+    if sel:
+        _link_selected_design(w, sel, base, res, fallback, warnings)
+    else:
+        _link_summary(w, base, res, fallback)
+    cfg["wp4_resolved"] = res
+
+
+def _link_selected_design(w: Config, sel: Config, base: str, res: Result, fallback, warnings) -> None:
+    """Evaluate the SELECTED WP4 design (report Table 6.2) with WP4's own evaluate().
+    The WP4 summary.json holds whatever design space was swept last, which is not
+    necessarily the selected design, so it is not used here."""
+    tool_path = os.path.normpath(os.path.join(base, w["tool_module"]))
+    cfg_path = os.path.normpath(os.path.join(base, w["config_path"]))
+    design = {k: v for k, v in sel.items() if k not in ("source", "expected_mass_per_fitting_kg")}
+    res["wp4_design"] = design
+    res["wp4_design_source"] = sel.get("source", "wp5_design.json -> wp4.selected_design")
+    try:
+        tool = _import_wp4_tool(tool_path)
+        with open(cfg_path) as f:
+            cfg4 = strip_notes(json.load(f))
+        ev = tool.evaluate(design, tool.Context(cfg4))
+        if "mass" not in ev:
+            raise ValueError("; ".join(ev.get("warnings", [])) or "WP4 evaluate() returned no mass")
+        res["mass_per_fitting_kg"] = float(ev["mass"]["per_fitting"])
+        res["wp4_mass_breakdown_kg"] = {k: float(v) for k, v in ev["mass"].items()}
+        res["wp4_MS"] = {k: float(v) for k, v in ev["MS"].items()}
+        res["wp4_min_MS"] = min(res["wp4_MS"].values())
+        res["wp4_feasible"] = bool(ev["feasible"])
+        res["wp4_warnings"] = list(ev.get("warnings", []))
+        _WP4.update(tool=tool, cfg4=cfg4, design=design)
+    except SystemExit as e:                                      # WP4 load_config/Context exits
+        res["mass_per_fitting_kg"] = w["fallback"]["mass_per_fitting_kg"]
+        fallback(f"WP4 fitting mass ({w['fallback']['mass_per_fitting_kg']} kg)", f"WP4 stopped: {e}")
+        return
+    except Exception as e:                                       # noqa: BLE001
+        res["mass_per_fitting_kg"] = w["fallback"]["mass_per_fitting_kg"]
+        fallback(f"WP4 fitting mass ({w['fallback']['mass_per_fitting_kg']} kg)",
+                 f"could not evaluate the selected design with {tool_path}: {type(e).__name__}: {e}")
+        return
+    if not res["wp4_feasible"]:
+        warnings.append(f"the selected WP4 design is NOT feasible in WP4's own check "
+                        f"(min MS = {res['wp4_min_MS']:+.3f}) - check wp4.selected_design")
+    exp = sel.get("expected_mass_per_fitting_kg")
+    if exp and abs(res["mass_per_fitting_kg"] / exp - 1) > 0.005:
+        warnings.append(f"WP4 evaluate() gives {res['mass_per_fitting_kg']*1e3:.1f} g per fitting, the WP4 "
+                        f"report states {exp*1e3:.1f} g - WP4 code or inputs changed since the report")
+
+
+def _link_summary(w: Config, base: str, res: Result, fallback) -> None:
+    """Older route: lightest design of wp4.lug_material in wp4/results/summary.json."""
     sum_path = os.path.normpath(os.path.join(base, w["summary_path"]))
     lm = w["lug_material"]
+    fb = w["fallback"]
     try:
         with open(sum_path) as f:
             summ = json.load(f)
         top = summ[lm]["top"][0]
         res["mass_per_fitting_kg"] = top["mass"]["per_fitting"]
         res["wp4_design"] = top["design"]
+        res["wp4_design_source"] = f"{w['summary_path']} (lightest {lm} design of the last WP4 sweep)"
         res["wp4_min_MS"] = min(v for v in top["MS"].values() if v is not None)
     except FileNotFoundError:
         res["mass_per_fitting_kg"] = fb["mass_per_fitting_kg"]
@@ -181,7 +282,30 @@ def link_wp4(cfg: Config, base: str, warnings: list[str], allow_fallback: bool =
         fallback(f"WP4 fitting mass ({fb['mass_per_fitting_kg']} kg)",
                  f"no usable design for lug material '{lm}' in {sum_path} ({type(e).__name__}: {e}); "
                  f"check wp4.lug_material")
-    cfg["wp4_resolved"] = res
+
+
+def wp4_recheck_wall(shell_material: str, t_shell: float, mats: dict[str, Material]) -> Optional[Result]:
+    """Re-run WP4's evaluate() for the selected fitting with the WP4 wall replaced by the
+    WP5 shell (material + nominal thickness). The fitting's local wall thickness t3 stays as
+    WP4 chose it; only the wall material and the local-reinforcement mass change.
+    Returns None when the WP4 code is not linked (summary route or fallback)."""
+    if "tool" not in _WP4:
+        return None
+    tool, cfg4 = _WP4["tool"], copy.deepcopy(_WP4["cfg4"])
+    if shell_material not in cfg4["materials"]:
+        cfg4["materials"][shell_material] = copy.deepcopy(mats[shell_material])
+    cfg4["wall"]["material"] = shell_material
+    cfg4["wall"]["nominal_thickness_m"] = t_shell
+    try:
+        ev = tool.evaluate(dict(_WP4["design"]), tool.Context(cfg4))
+        return dict(material=shell_material, t_shell_m=t_shell,
+                    MS={k: float(v) for k, v in ev["MS"].items()}, feasible=bool(ev["feasible"]),
+                    mass_per_fitting_kg=float(ev["mass"]["per_fitting"]),
+                    wall_local_kg=float(ev["mass"]["wall_local"]), error=None)
+    except (SystemExit, Exception) as e:                         # noqa: BLE001
+        return dict(material=shell_material, t_shell_m=t_shell, MS={}, feasible=False,
+                    mass_per_fitting_kg=None, wall_local_kg=None,
+                    error=f"{type(e).__name__}: {e} (e.g. a composite has no Fty for WP4's pull-through check)")
 
 
 # ======================================================================================
@@ -231,6 +355,27 @@ def load_config(path: str, allow_fallback: bool = False) -> Config:
     wsum = sum(c["weight"] for c in cfg["tradeoff"]["criteria"].values())
     if abs(wsum - 1) > 1e-6:
         problems.append(f"tradeoff weights sum to {wsum:.3f}, must be 1")
+    # same trade-off weights as WP4 (warning only: WP5 may argue for different ones)
+    w4 = cfg["wp4_resolved"].get("tradeoff_weights", {})
+    w5 = {c: s["weight"] for c, s in cfg["tradeoff"]["criteria"].items()}
+    if w4 and w4 != w5:
+        warnings.append(f"WP5 trade-off weights {w5} differ from WP4 {w4} - justify or align them")
+    # qualitative scores: WP4's table first, WP5 material_scores add / override
+    scores = copy.deepcopy(cfg["wp4_resolved"].get("qualitative_scores", {}))
+    for name, sc in cfg.get("material_scores", {}).items():
+        scores.setdefault(name, {}).update(sc)
+    cfg["tradeoff_scores"] = scores
+    # KQ x KLD must reproduce WP4's local_design_factor
+    sf = cfg["safety_factors"]
+    if abs(sf["KQ"] * sf["KLD"] - sf["local_design_factor"]) > 1e-9:
+        warnings.append(f"KQ x KLD = {sf['KQ']*sf['KLD']:.3f} but WP4 local_design_factor = "
+                        f"{sf['local_design_factor']} - check safety_factors")
+    lug = cfg["wp4"]["lug_material"]
+    if lug not in mats:
+        problems.append(f"wp4.lug_material '{lug}' is not in the WP4 materials")
+    for m in cfg["shell"]["materials"]:
+        if m in mats and mats[m].get("alpha") is None:
+            problems.append(f"shell material '{m}' needs alpha (CTE mismatch criterion)")
     if problems:
         sys.exit("Input errors:\n  " + "\n  ".join(problems))
     cfg["load_warnings"] = warnings
@@ -246,6 +391,7 @@ class Context:
     cfg: Config
     mats: dict[str, Material]
     cat: dict[str, dict[str, float]]
+    DLL: float
     SF: float
     SF_buckling: float
     SF_pressure: float
@@ -258,9 +404,15 @@ class Context:
         self.mats = cfg["materials"]
         self.cat = cfg["fasteners"]["catalogue"]
         sf = cfg["safety_factors"]
-        chain = sf["model_factor"] * sf["project_factor"] * sf["local_design_factor"]
-        self.SF = chain * sf["FOSY"]                    # identical to WP4 Context.SF
-        self.SF_buckling = chain * sf["FOS_buckling"]
+        # WP4 report Table 3.1 / eq. 3.2:  DLL = KQ KM KP LL (1.725),  DYL = FOSY KLD DLL (2.588).
+        # WP4's JSON folds KQ into local_design_factor (1.5 = KQ 1.25 x KLD 1.2), so WP5 takes
+        # KQ and KLD separately from wp5_design.json and checks that their product matches.
+        self.DLL = sf["KQ"] * sf["model_factor"] * sf["project_factor"]
+        # joints (L-brackets, bolts, local wall): same factor as WP4 -> 2.588
+        self.SF = sf["model_factor"] * sf["project_factor"] * sf["local_design_factor"] * sf["FOSY"]
+        # global shell buckling: KLD is a LOCAL (joint) factor, so by default it is not applied
+        kld = sf["KLD"] if sf.get("apply_KLD_to_shell", False) else 1.0
+        self.SF_buckling = self.DLL * kld * sf["FOS_buckling"]
         self.SF_pressure = sf["pressure_factor"]
         self.n_axial = cfg["launcher"]["n_axial_g"]
         self.n_lateral = cfg["launcher"]["n_lateral_g"]

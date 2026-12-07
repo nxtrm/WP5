@@ -31,6 +31,7 @@ def write_design(tmp_path, **wp4_paths) -> str:
         d = json.load(f)
     d["wp4"].update(config_path=os.path.join(FIX, "design_space.json"),
                     config_module=os.path.join(FIX, "config.py"),
+                    tool_module=os.path.join(FIX, "wp4_tool.py"),
                     summary_path=os.path.join(FIX, "results", "summary.json"))
     d["wp4"].update(wp4_paths)
     p = tmp_path / "wp5_design.json"
@@ -53,12 +54,72 @@ def ctx(cfg):
 def test_wp4_link_reads_all_values(cfg):
     w = cfg["wp4_resolved"]
     assert w["fallbacks_used"] == []
+    # final WP4 format: 6 load columns, only the 3 forces count for the resultant
     assert w["resultant_N"] == pytest.approx(math.sqrt(1000**2 + 1500**2 + 2000**2))
     assert w["resultant_case"] == "LC1"
-    assert w["mass_per_fitting_kg"] == 0.120
-    assert w["wp4_min_MS"] == 0.1                       # None entries skipped
+    assert w["F1_max_N"] == 800.0                       # (name, F1, F2) triples
     assert cfg["launcher"]["n_axial_g"] == 6.0          # accel_g[2]
     assert cfg["launcher"]["n_lateral_g"] == pytest.approx(math.hypot(1.0, 1.5))
+
+
+def test_selected_design_is_evaluated_with_wp4_code(cfg):
+    """The fitting mass comes from wp4_tool.evaluate() on wp4.selected_design, not summary.json."""
+    w = cfg["wp4_resolved"]
+    d = cfg["wp4"]["selected_design"]
+    m_wall = (d["t3_m"] - 0.00212) * 0.115 * d["w_m"] * 2810          # stub: local wall reinforcement
+    assert w["mass_per_fitting_kg"] == pytest.approx(0.1667 + 0.0574 + 0.0862 + m_wall)
+    assert w["wp4_feasible"] is True
+    assert w["wp4_design"]["fastener_size"] == "M6"
+    assert not any("report states" in x for x in cfg["load_warnings"])  # stub mass ~ report 354.9 g
+
+
+def test_summary_route_still_works(tmp_path):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    del d["wp4"]["selected_design"]
+    open(p, "w").write(json.dumps(d))
+    w = C.load_config(p)["wp4_resolved"]
+    assert w["mass_per_fitting_kg"] == 0.120
+    assert w["wp4_min_MS"] == 0.1                       # None entries skipped
+
+
+def test_mass_differing_from_report_is_flagged(tmp_path):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    d["wp4"]["selected_design"]["expected_mass_per_fitting_kg"] = 0.2
+    open(p, "w").write(json.dumps(d))
+    cfg = C.load_config(p)
+    assert any("report states" in x for x in cfg["load_warnings"])
+
+
+def test_missing_wp4_tool_stops_by_default(tmp_path):
+    with pytest.raises(SystemExit, match="--allow-fallback"):
+        C.load_config(write_design(tmp_path, tool_module="does_not_exist.py"))
+
+
+def test_safety_factors_match_wp4_report(ctx):
+    """WP4 report eq. 3.2: DLL 1.725, DYL 2.588; buckling uses DLL x FOS_buckling (no KLD)."""
+    assert ctx.DLL == pytest.approx(1.725)
+    assert ctx.SF == pytest.approx(2.5875)
+    assert ctx.SF_buckling == pytest.approx(1.725 * 1.25)
+    assert not any("KQ x KLD" in x for x in ctx.cfg["load_warnings"])
+
+
+def test_tradeoff_uses_wp4_scores_and_weights(cfg):
+    assert cfg["tradeoff_scores"]["Al7075-T73"]["cost"] == 3.8          # from WP4
+    assert cfg["tradeoff_scores"]["AlLi2195-T8"]["cost"] == 1.2         # WP5-only material
+    assert not any("trade-off weights" in x for x in cfg["load_warnings"])
+
+
+def test_wp4_fitting_rechecked_on_shell(ctx):
+    same = C.wp4_recheck_wall("Al7075-T73", 0.00212, ctx.mats)
+    assert same["error"] is None and same["feasible"]
+    weak = C.wp4_recheck_wall("MgAZ31B-H24", 0.002, ctx.mats)          # F_bry 330 MPa < 475 MPa
+    assert not weak["feasible"] and weak["MS"]["wall_bearing_thermal"] < 0
+    msgs = T.wp4_consistency(dict(material="MgAZ31B-H24", t1_m=0.002), ctx, weak)
+    assert any("FAILS on the WP5 shell" in m for m in msgs)
+    cfrp = C.wp4_recheck_wall("CFRP_QI", 0.002, ctx.mats)               # no Fty -> cannot check
+    assert cfrp["error"]
 
 
 def test_missing_wp4_module_stops_by_default(tmp_path):
@@ -80,8 +141,12 @@ def test_missing_wp4_module_with_fallback_is_flagged(tmp_path):
 def test_unusable_wp4_summary_stops(tmp_path, summary):
     s = tmp_path / "summary.json"
     s.write_text(json.dumps(summary))
+    p = write_design(tmp_path, summary_path=str(s))
+    d = json.loads(open(p).read())
+    del d["wp4"]["selected_design"]                     # summary route
+    open(p, "w").write(json.dumps(d))
     with pytest.raises(SystemExit, match="lug material"):
-        C.load_config(write_design(tmp_path, summary_path=str(s)))
+        C.load_config(p)
 
 
 def test_baseline_must_be_a_shell_material(tmp_path):
@@ -169,6 +234,7 @@ def test_buckling_drives_when_gauge_is_thin(cfg):
     c = copy.deepcopy(cfg)
     c["shell"]["t_min_gauge_m"] = 2e-4
     c["launcher"]["n_axial_g"] = 12.0
+    c["l_attachments"]["fastener_sizes"] += ["M8"]       # 12 g x WP4 factor 2.588 needs bigger bolts
     r = T.converge("Al7075-T73", False, C.Context(c))
     assert r["driver"] == "buckling" and r["converged"]
     assert 0 <= r["buckling"]["MS_shell"] < 0.1          # thinnest passing step

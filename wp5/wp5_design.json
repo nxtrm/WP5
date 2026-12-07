@@ -1,23 +1,42 @@
 {
-  "_readme": "Input file for wp5_tool.py (AE2111-I WP5, main structural shell). Same conventions as wp4/design_space.json: SI units, keys starting with '_' are notes and are ignored, ranges are lists or {min, max, step}. Materials, fastener catalogue, safety factors, launch accelerations, solar array/RTG mass and the WP4 attachment mass are READ FROM WP4 (see 'wp4'), so they only live in one place. Values marked PLACEHOLDER must be replaced with your own WP1-3 numbers.",
+  "_readme": "Input file for wp5_tool.py (AE2111-I WP5, main structural shell). Same conventions as wp4/design_space.json: SI units, keys starting with '_' are notes and are ignored, ranges are lists or {min, max, step}. Materials, fastener catalogue, safety factors, launch accelerations, solar array mass, trade-off scores and the WP4 fitting (evaluated with WP4's own code) are READ FROM WP4 (see 'wp4'), so they only live in one place. Final WP4: github.com/nxtrm/WP4 + report D03_WP4_5. Values marked PLACEHOLDER must be replaced with your own WP1-3 numbers.",
 
   "coordinate_system": {
     "_note": "WP5 frame: z = shell axis = launch axis (positive away from the launch adapter), x and y lateral. WP4 frame (x = hinge, y = wall normal, z = in wall plane) is only used when reading the WP4 load cases; 'wp4.launch_axis_index' says which WP4 axis is the launch axis."
   },
 
   "wp4": {
-    "_note": "Paths are relative to this file. design_space.json is always required. If config.py or results/summary.json cannot be used the tool STOPS; run with --allow-fallback to use the PLACEHOLDER 'fallback' values instead (each one is listed as a warning in the report). 'lug_material' must be the material WP4 selected (a key in its summary.json).",
+    "_note": "Paths are relative to this file. design_space.json is always required. If config.py or wp4_tool.py cannot be used the tool STOPS; run with --allow-fallback to use the PLACEHOLDER 'fallback' values instead (each one is listed as a warning in the report).",
     "config_path": "../wp4/design_space.json",
     "config_module": "../wp4/config.py",
+    "tool_module": "../wp4/wp4_tool.py",
     "summary_path": "../wp4/results/summary.json",
+    "_summary_note": "Only used when 'selected_design' is removed: then the lightest 'lug_material' design of the last WP4 sweep is taken. The final WP4 design_space.json is set to the M2 '108 bolts' study (report 6.4), so its summary is NOT the selected design.",
     "lug_material": "Al7075-T6",
+    "selected_design": {
+      "source": "WP4 report D03, Table 6.2 (final attachment design)",
+      "lug_material": "Al7075-T6",
+      "fastener_material": "A2-70",
+      "D1_m": 0.024,
+      "w_m": 0.048,
+      "t1_m": 0.0125,
+      "fastener_size": "M6",
+      "rows_per_column": 3,
+      "columns_per_side": 2,
+      "pitch_factor": 2.5,
+      "edge_factor": 1.5,
+      "t2_m": 0.004,
+      "t3_m": 0.005,
+      "expected_mass_per_fitting_kg": 0.3549
+    },
+    "_selected_note": "Evaluated with wp4_tool.evaluate() at every run (mass, margins of safety, feasibility). expected_mass_per_fitting_kg = report value: a warning is printed if WP4's code gives something else.",
     "use_wp4_launch_loads": true,
     "launch_axis_index": 2,
     "_launch_note": "n_axial = max |accel_g[launch_axis_index]|, n_lateral = max |accel_g of the other two axes| over the WP4 load cases that use accel_g (LC1 launch cases).",
     "fallback": {
       "_note": "PLACEHOLDERS, only used with --allow-fallback. resultant_N must be a LIMIT load (no safety factor).",
-      "resultant_N": 2500.0,
-      "mass_per_fitting_kg": 0.135,
+      "resultant_N": 2326.3,
+      "mass_per_fitting_kg": 0.3549,
       "n_axial_g": 6.0,
       "n_lateral_g": 2.5
     }
@@ -30,20 +49,22 @@
   },
 
   "mission": {
-    "_note": "PLACEHOLDER (WP1)",
-    "name": "PLACEHOLDER mission",
+    "_note": "Mission WHATSAPP (Mercury, electric propulsion) - WP4 report ch. 1. mission_duration_yr is a PLACEHOLDER.",
+    "name": "Mission WHATSAPP",
     "mission_duration_yr": 5.0
   },
 
   "mass_budget": {
     "_note": "PLACEHOLDER (WP1-WP3). Non-structural dry mass = sum of 'components'.",
     "propellant_kg": 300.0,
-    "contingency_fraction": 0.0
+    "contingency_fraction": 0.0,
+    "wp2_dry_mass_kg": 602.0,
+    "_wp2_dry_note": "S/C dry mass from WP2 (WP4 report, LC2). The report compares the converged WP5 dry mass (total - propellant) with it. propellant_kg is still a PLACEHOLDER."
   },
 
   "launcher": {
-    "_note": "PLACEHOLDER (WP2, launcher user manual). Accelerations come from WP4 unless wp4.use_wp4_launch_loads = false.",
-    "name": "PLACEHOLDER launcher",
+    "_note": "WP4 report Table 2.4: Ariane 6 / Falcon 9 envelope, adopted -6.0 to +2.5 g longitudinal and 2.5 g lateral (accelerations are read from the WP4 load cases). adapter and fairing sizes are PLACEHOLDERS.",
+    "name": "Ariane 6 / Falcon 9 envelope",
     "n_axial_g": 6.0,
     "n_lateral_g": 2.5,
     "adapter_diameter_m": 0.937,
@@ -52,14 +73,18 @@
   },
 
   "safety_factors": {
-    "_note": "model_factor, project_factor, local_design_factor and FOSY are taken from WP4 (same ESA chain). Only the WP5-specific ones live here. Justify both in the report.",
+    "_note": "model_factor (KM), project_factor (KP), local_design_factor and FOSY are taken from WP4. WP4 folds KQ into local_design_factor (1.5 = KQ 1.25 x KLD 1.2, WP4 report Table 3.1), so KQ and KLD are listed here separately; the tool checks KQ x KLD = WP4 local_design_factor.",
+    "KQ": 1.25,
+    "KLD": 1.2,
+    "_factor_use": "DLL = KQ KM KP = 1.725. Joints (L-brackets, bolts, local wall) use the WP4 factor FOSY KLD DLL = 2.588. Global shell buckling uses FOS_buckling x DLL (KLD is a local factor for joints and is not applied to the shell unless apply_KLD_to_shell = true).",
+    "apply_KLD_to_shell": false,
     "FOS_buckling": 1.25,
     "pressure_factor": 1.5,
     "_pressure_note": "Applied to the 5 bar internal pressure for the strength check (hoop stress vs Fty)."
   },
 
   "solar_arrays": {
-    "_note": "Mass of ONE unit and its fittings come from WP4 (loads.system_mass_kg, loads.n_fittings, summary mass). PLACEHOLDER: number of units.",
+    "_note": "Two 10 m2 solar array wings, one WP4 fitting each (WP4 report ch. 1 and 3.1). Mass of one wing (36.495 kg) and of its fitting come from WP4.",
     "n_units": 2
   },
 
@@ -72,13 +97,14 @@
   },
 
   "shell": {
-    "R_m": 0.50,
+    "R_m": 0.78,
+    "_R_note": "Bus radius used by WP4 for LC3 (0.78 m, WP4 report Table 2.5, from WP2): confirm that the bus is this cylinder. L_m is a PLACEHOLDER.",
     "L_m": 1.60,
     "p_internal_Pa": 5.0e5,
     "p_atm_Pa": 1.01325e5,
     "t_min_gauge_m": 1.0e-3,
     "t_step_m": 5.0e-5,
-    "materials": ["Al7075-T73", "Al2219-T87", "Al6061-T6", "AlLi2195-T8", "Ti6Al4V", "MgAZ31B-H24", "CFRP_QI"],
+    "materials": ["Al7075-T73", "Al2219-T87", "Al2024-T3", "Al6061-T6", "AlLi2195-T8", "Ti6Al4V", "MgAZ31B-H24", "CFRP_QI"],
     "_materials_note": "Names must exist in WP4 'materials' or in 'extra_materials' below. Brief: at least two dissimilar materials. CFRP_QI is treated as an isotropic quasi-isotropic laminate (E, nu, Ftu without knockdown): state this as an assumption.",
     "end_caps": "hemispherical",
     "_end_caps_note": "'hemispherical' (t = p R / 2 Fty) or 'flat' (clamped plate, t = R sqrt(3 p / 4 Fty)). Caps only for the pressurised case.",
@@ -94,34 +120,34 @@
     "_note": "Materials WP5 needs that are not in WP4. SAME KEYS as WP4 'materials' plus 'nu'. Typical handbook values: VERIFY. If a material is later added to the WP4 file, delete it here (WP4 wins, a warning is printed).",
     "Al2219-T87":   {"type": "metal", "E": 73.1e9, "nu": 0.33, "Fty": 393e6, "Ftu": 475e6, "F_bry": 590e6, "F_sy": null, "density": 2840, "alpha": 22.3e-6, "kt_curve": null},
     "AlLi2195-T8":  {"type": "metal", "E": 76.0e9, "nu": 0.33, "Fty": 530e6, "Ftu": 580e6, "F_bry": 795e6, "F_sy": null, "density": 2710, "alpha": 22.0e-6, "kt_curve": null},
-    "MgAZ31B-H24":  {"type": "metal", "E": 45.0e9, "nu": 0.35, "Fty": 220e6, "Ftu": 290e6, "F_bry": 330e6, "F_sy": null, "density": 1770, "alpha": 26.0e-6, "kt_curve": null}
+    "MgAZ31B-H24":  {"type": "metal", "E": 45.0e9, "nu": 0.35, "Fty": 220e6, "Ftu": 290e6, "F_bry": 330e6, "F_sy": null, "density": 1770, "alpha": 26.0e-6, "kt_curve": null},
+    "CFRP_QI":      {"type": "composite", "E": 55e9, "nu": 0.30, "Fty": null, "Ftu": 600e6, "F_bry": 600e6, "F_sy": 70e6, "density": 1600, "alpha": 2.0e-6, "kt_curve": null, "_note": "Quasi-isotropic CFRP laminate, PLACEHOLDER values (was in the draft WP4 materials, removed in the final WP4)."}
   },
 
   "poisson_ratio": {
     "_note": "WP4 materials have no Poisson's ratio (not needed there). Used for the shell buckling equations. Suggest adding 'nu' to the shared WP4 materials later.",
     "default": 0.33,
-    "Al7075-T6": 0.33, "Al7075-T73": 0.33, "Al2024-T3": 0.33, "Al6061-T6": 0.33,
-    "Ti6Al4V": 0.34, "Steel4130": 0.29, "CFRP_QI": 0.30
+    "Al7075-T6": 0.33, "Al7075-T73": 0.33, "Al2014-T6": 0.33, "Al2024-T3": 0.33, "Al2024-T4_Ext": 0.33,
+    "Al6061-T6": 0.33, "Al356-T6": 0.33, "Ti6Al4V": 0.34, "AZ91C-T6": 0.35, "Steel4130": 0.29,
+    "Steel8630": 0.29, "A286": 0.31, "A2-70": 0.29, "CFRP_QI": 0.30
   },
 
   "material_scores": {
-    "_note": "Qualitative 1-5 scores (5 = best) for the 5.2 trade-off. PLACEHOLDER: replace with the group's reasoning.",
-    "Al7075-T73":  {"cost": 4, "corrosion": 4, "manufacturability": 4},
-    "Al2219-T87":  {"cost": 4, "corrosion": 3, "manufacturability": 5},
-    "Al6061-T6":   {"cost": 5, "corrosion": 4, "manufacturability": 5},
-    "AlLi2195-T8": {"cost": 2, "corrosion": 4, "manufacturability": 3},
-    "Ti6Al4V":     {"cost": 1, "corrosion": 5, "manufacturability": 2},
-    "MgAZ31B-H24": {"cost": 3, "corrosion": 1, "manufacturability": 3},
-    "CFRP_QI":     {"cost": 1, "corrosion": 5, "manufacturability": 2}
+    "_note": "Qualitative 1-5 scores (5 = best). Materials that are in WP4's tradeoff.qualitative_scores use the WP4 values (WP4 report 5.2: cost Table 5.1, manufacturability Table 5.2, galvanic Table 5.3); only WP5-only materials are scored here, with the same tables. A score given here overrides WP4's.",
+    "Al2219-T87":  {"cost": 3.8, "manufacturability": 4.1, "galvanic_corrosion": 4, "_why": "2xxx aluminium: same scores as Al2014/2024 in WP4"},
+    "AlLi2195-T8": {"cost": 1.2, "manufacturability": 3.6, "galvanic_corrosion": 4, "_why": "Al-Li rows of Tables 5.1/5.2; galvanic: Al-Cu-Li (2xxx family) -> 4 (not in Table 5.3, assumption)"},
+    "MgAZ31B-H24": {"cost": 3, "manufacturability": 2, "galvanic_corrosion": 1, "_why": "same as AZ91C-T6 in WP4"},
+    "CFRP_QI":     {"cost": 1, "manufacturability": 2, "galvanic_corrosion": 1, "_why": "PLACEHOLDER: not in the WP4 tables; carbon-aluminium is a severe galvanic couple"}
   },
 
   "tradeoff": {
-    "_note": "Same scheme as WP4 4.13: quantitative criteria mapped linearly to 1-5, weights sum to 1.",
+    "_note": "Same criteria and weights as WP4 4.13 (WP4 report 5.2.3), with WP5 keys: mass = converged structure mass, cte_mismatch = |alpha_shell - alpha_WP4 lug| (the WP4 back-up plate is bolted to the shell). A warning is printed if the weights differ from WP4's.",
     "criteria": {
-      "mass":              {"weight": 0.40, "kind": "quantitative", "key": "m_struct_kg", "better": "lower"},
-      "cost":              {"weight": 0.20, "kind": "qualitative"},
-      "corrosion":         {"weight": 0.15, "kind": "qualitative"},
-      "manufacturability": {"weight": 0.25, "kind": "qualitative"}
+      "mass":               {"weight": 0.55, "kind": "quantitative", "key": "m_struct_kg", "better": "lower"},
+      "cte_mismatch":       {"weight": 0.15, "kind": "quantitative", "key": "cte_mismatch_lug", "better": "lower"},
+      "cost":               {"weight": 0.10, "kind": "qualitative"},
+      "manufacturability":  {"weight": 0.15, "kind": "qualitative"},
+      "galvanic_corrosion": {"weight": 0.05, "kind": "qualitative"}
     },
     "pressurised": false
   },
