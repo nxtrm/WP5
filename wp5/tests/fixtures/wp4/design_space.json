@@ -1,64 +1,69 @@
 {
- "_readme": "TEST DATA ONLY (typical handbook values) - NOT the real WP4 inputs.",
+ "_readme": "TEST DATA ONLY - mimics the structure of the FINAL WP4 design_space.json (github.com/nxtrm/WP4).",
  "materials": {
   "Al7075-T6": {
-   "type": "metal",
    "E": 71700000000.0,
    "Fty": 503000000.0,
    "Ftu": 572000000.0,
    "F_bry": 758000000.0,
-   "F_sy": null,
-   "density": 2810
+   "density": 2810,
+   "alpha": 2.36e-05
   },
   "Al7075-T73": {
-   "type": "metal",
    "E": 72000000000.0,
    "Fty": 435000000.0,
    "Ftu": 505000000.0,
    "F_bry": 700000000.0,
-   "F_sy": null,
-   "density": 2810
+   "density": 2810,
+   "alpha": 2.36e-05
   },
   "Al6061-T6": {
-   "type": "metal",
    "E": 68900000000.0,
    "Fty": 276000000.0,
    "Ftu": 310000000.0,
    "F_bry": 386000000.0,
-   "F_sy": null,
-   "density": 2700
+   "density": 2700,
+   "alpha": 2.36e-05
   },
   "Ti6Al4V": {
-   "type": "metal",
    "E": 114000000000.0,
    "Fty": 880000000.0,
    "Ftu": 950000000.0,
    "F_bry": 1400000000.0,
-   "F_sy": null,
-   "density": 4430
-  },
-  "CFRP_QI": {
-   "type": "composite",
-   "E": 55000000000.0,
-   "Fty": null,
-   "Ftu": 600000000.0,
-   "F_bry": 400000000.0,
-   "F_sy": null,
-   "density": 1600
+   "density": 4430,
+   "alpha": 8.6e-06
   },
   "A2-70": {
-   "type": "metal",
    "E": 193000000000.0,
    "Fty": 450000000.0,
    "Ftu": 700000000.0,
    "F_bry": null,
-   "F_sy": null,
-   "density": 7900
+   "density": 7900,
+   "alpha": 1.73e-05
+  },
+  "Al2024-T3": {
+   "E": 73100000000.0,
+   "Fty": 345000000.0,
+   "Ftu": 483000000.0,
+   "F_bry": 607000000.0,
+   "density": 2780,
+   "alpha": 2.32e-05,
+   "kt_curve": 4
   }
  },
  "fasteners": {
   "head_type": "hexagon",
   "catalogue": {
+   "M2": {
+    "d": 0.002,
+    "d3": 0.001509,
+    "hole": 0.0024,
+    "dw_hex": 0.00307,
+    "dk_socket": 0.0038,
+    "k_hex": 0.0014,
+    "k_socket": 0.002,
+    "m_nut": 0.0016
+   },
    "M3": {
     "d": 0.003,
     "d3": 0.00239,
@@ -98,14 +103,45 @@
     "k_hex": 0.004,
     "k_socket": 0.006,
     "m_nut": 0.0052
+   },
+   "M8": {
+    "d": 0.008,
+    "d3": 0.006466,
+    "hole": 0.009,
+    "dw_hex": 0.01163,
+    "dk_socket": 0.013,
+    "k_hex": 0.0053,
+    "k_socket": 0.008,
+    "m_nut": 0.0068
+   },
+   "M10": {
+    "d": 0.01,
+    "d3": 0.00816,
+    "hole": 0.011,
+    "dw_hex": 0.01463,
+    "dk_socket": 0.016,
+    "k_hex": 0.0064,
+    "k_socket": 0.01,
+    "m_nut": 0.0084
+   },
+   "M12": {
+    "d": 0.012,
+    "d3": 0.009853,
+    "hole": 0.0135,
+    "dw_hex": 0.01663,
+    "dk_socket": 0.018,
+    "k_hex": 0.0075,
+    "k_socket": 0.012,
+    "m_nut": 0.0108
    }
   }
  },
  "safety_factors": {
-  "model_factor": 1.0,
-  "project_factor": 1.0,
-  "local_design_factor": 1.0,
-  "FOSY": 1.25
+  "model_factor": 1.2,
+  "project_factor": 1.15,
+  "local_design_factor": 1.5,
+  "FOSY": 1.25,
+  "thermal_load_factor": 1.0
  },
  "wall": {
   "material": "Al7075-T73",
@@ -124,5 +160,60 @@
     ]
    }
   ]
+ },
+ "tradeoff": {
+  "criteria": {
+   "mass": {
+    "weight": 0.55,
+    "kind": "quantitative",
+    "key": "total_mass_kg",
+    "better": "lower"
+   },
+   "cte_mismatch": {
+    "weight": 0.15,
+    "kind": "quantitative",
+    "key": "cte_mismatch_wall",
+    "better": "lower"
+   },
+   "cost": {
+    "weight": 0.1,
+    "kind": "qualitative"
+   },
+   "manufacturability": {
+    "weight": 0.15,
+    "kind": "qualitative"
+   },
+   "galvanic_corrosion": {
+    "weight": 0.05,
+    "kind": "qualitative"
+   }
+  },
+  "qualitative_scores": {
+   "Al7075-T6": {
+    "cost": 3.8,
+    "manufacturability": 5,
+    "galvanic_corrosion": 5
+   },
+   "Al7075-T73": {
+    "cost": 3.8,
+    "manufacturability": 5,
+    "galvanic_corrosion": 5
+   },
+   "Al2024-T3": {
+    "cost": 3.8,
+    "manufacturability": 4.1,
+    "galvanic_corrosion": 4
+   },
+   "Al6061-T6": {
+    "cost": 3.8,
+    "manufacturability": 5,
+    "galvanic_corrosion": 5
+   },
+   "Ti6Al4V": {
+    "cost": 2,
+    "manufacturability": 1,
+    "galvanic_corrosion": 3
+   }
+  }
  }
 }

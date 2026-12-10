@@ -6,18 +6,18 @@ are in `wp5_config.py`; `wp5_report.py` formats the human-readable report.
 
 ## Run it
 
-From the repository root, run WP4 first and then WP5:
+From the repository root:
 
 ```powershell
-cd wp4
-python wp4_tool.py
-cd ..
 python wp5/wp5_tool.py
 ```
 
+WP5 calls the WP4 code directly (`wp4/config.py` and `wp4/wp4_tool.py`), so WP4 does not have
+to be run first. Run `wp4/wp4_tool.py` only to reproduce the WP4 sweep itself.
+
 The WP5 command accepts an optional design JSON path, `--out DIR` to override the output
 directory, `--no-plots` to skip figures, and `--allow-fallback` to permit explicitly
-marked placeholder WP4 values. Without a config path, it uses `wp5/wp5_design.json`.
+marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cannot be used). Without a config path, it uses `wp5/wp5_design.json`.
 
 ## One run, step by step
 
@@ -28,12 +28,13 @@ marked placeholder WP4 values. Without a config path, it uses `wp5/wp5_design.js
 2. **Load and resolve the inputs.** `load_config()` in `wp5_config.py` reads the JSON and
    removes keys beginning with `_` (they are explanatory notes). It resolves the WP4
    paths relative to the design JSON, then `link_wp4()` imports WP4's design data and
-   reads its results. WP5 uses WP4's materials, fasteners, shared safety factors, launch
+   evaluates the selected WP4 fitting (`wp4.selected_design`, report Table 6.2) with WP4's
+   own `wp4_tool.evaluate()`. WP5 uses WP4's materials, fasteners, shared safety factors, launch
    accelerations, solar-array/RTG mass, fitting mass, and interface load. WP5-specific
    choices and layout live in `wp5_design.json`.
 
 3. **Handle missing WP4 data and validate.** Required WP4 design data must be present.
-   If WP4's load-building module or fitting summary cannot be used, the default is to
+   If WP4's load-building module (`config.py`) or `wp4_tool.py` cannot be used, the default is to
    stop with an error. With `--allow-fallback`, configured placeholder values may be
    substituted; each substitution is recorded as a warning and the report is marked
    **NOT FOR SUBMISSION**. The loader also checks material names, fastener sizes,
@@ -43,6 +44,14 @@ marked placeholder WP4 values. Without a config path, it uses `wp5/wp5_design.js
    catalogue, load factors, launch accelerations, and WP4 data. It also provides helper
    values such as total fixed spacecraft mass (mass not designed by WP5, including
    contingency) and total solar-array/RTG mass including its WP4 fittings.
+
+4b. **Geometry sweep at constant volume.** `required_volume()` gives the volume the shell
+   must hold (`volume` block). `sweep_geometry()` tries every radius in
+   `geometry_sweep.R_m`; `length_for_volume()` sets L so that pi R^2 L (+ cap volume) equals
+   that volume. Every (R, L) runs `converge()` for each listed material and pressure case.
+   Candidates that do not converge, have a negative margin, or break a bound or constraint
+   are marked infeasible; the lightest feasible one per case is the best. With
+   `use_best_geometry` the best baseline geometry becomes the design for everything below.
 
 5. **Calculate shared masses and tank attachments.** `main()` computes sandwich-panel
    mass per area and panel masses. `tank_attachments()` estimates the load per
@@ -84,8 +93,6 @@ marked placeholder WP4 values. Without a config path, it uses `wp5/wp5_design.js
 10. **Run the comparison analyses.**
     - `tradeoff()` scores materials using structural mass and the qualitative scores and
       weights in the JSON.
-    - `sweep_radius()` varies shell radius; if configured to preserve volume, it adjusts
-      length and scales panel positions.
     - `sensitivity()` reruns the baseline with each listed parameter changed up and down
       by `sensitivity.delta_fraction`.
 
@@ -98,7 +105,7 @@ marked placeholder WP4 values. Without a config path, it uses `wp5/wp5_design.js
 
 12. **Write the outputs.** If plots are enabled, `make_plots()` creates figures. Then
     `wp5_report.py` generates `report_wp5.md` and the console summary; `main()` writes
-    `summary.json` and `materials.csv`. These files and figures go into the selected
+    `summary.json`, `materials.csv` and `geometry_sweep.csv`. These files and figures go into the selected
     output directory.
 
 ## Where to change things

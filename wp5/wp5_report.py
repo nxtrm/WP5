@@ -55,17 +55,50 @@ def report_md(res: Result, ctx: Context) -> str:
     out.append("## Inputs taken from WP4\n")
     out.append(f"Source: `{w4['source']}`\n")
     out.append("| Quantity | Value |\n|---|---|")
+    sf = cfg["safety_factors"]
     rows = [("Launch load factors (axial / lateral)", f"{ctx.n_axial:.2f} g / {ctx.n_lateral:.2f} g"),
-            ("Load factor (mechanical, = WP4)", f"{ctx.SF:.3f}"),
-            ("Load factor buckling", f"{ctx.SF_buckling:.3f}"),
-            ("Pressure factor", f"{ctx.SF_pressure:.3f}"),
-            ("Solar array / RTG mass per unit", f"{w4['system_mass_kg']:.3f} kg"),
+            ("Design limit load factor DLL = KQ KM KP", f"{sf['KQ']} x {sf['model_factor']} x "
+                                                         f"{sf['project_factor']} = {ctx.DLL:.3f}"),
+            ("Joints (L-brackets, bolts): FOSY KLD DLL (= WP4)", f"{ctx.SF:.3f}"),
+            ("Shell buckling: FOS_buckling DLL" + (" KLD" if sf.get("apply_KLD_to_shell") else ""),
+             f"{ctx.SF_buckling:.3f}"),
+            ("Pressure factor (5 bar hoop stress)", f"{ctx.SF_pressure:.3f}"),
+            ("Solar array mass per unit", f"{w4['system_mass_kg']:.3f} kg"),
             ("Units x fittings per unit", f"{cfg['solar_arrays']['n_units']} x {w4['n_fittings_per_unit']}"),
-            ("WP4 interface resultant (max per fitting)", f"{fmtN(w4['resultant_N'])} N"),
+            ("WP4 interface resultant (largest force magnitude per fitting, limit load)",
+             f"{fmtN(w4['resultant_N'])} N" + (f" ({w4['n_load_vectors']} load vectors)" if w4.get('n_load_vectors') else "")),
             ("WP4 mass of one fitting", f"{w4['mass_per_fitting_kg']*1e3:.1f} g"),
             ("WP4 wall assumption", f"{w4.get('wall_material', '-')}, {mm(w4.get('wall_nominal_thickness_m', 0))} mm")]
     out += [f"| {a} | {b} |" for a, b in rows]
     out.append("")
+    d = w4.get("wp4_design")
+    if d:
+        out.append(f"Selected WP4 fitting ({w4.get('wp4_design_source', '-')}):\n")
+        keys = [k for k in ("lug_material", "fastener_material", "D1_m", "w_m", "t1_m", "fastener_size",
+                            "rows_per_column", "columns_per_side", "pitch_factor", "edge_factor", "t2_m", "t3_m")
+                if k in d]
+        out.append("| " + " | ".join(keys) + " |\n|" + "---|" * len(keys))
+        out.append("| " + " | ".join(mm(d[k]) if k.endswith("_m") else str(d[k]) for k in keys) + " |\n")
+    if w4.get("wp4_MS"):
+        out.append("Margins of safety from WP4's own `evaluate()` (WP4 wall):\n")
+        out.append("| " + " | ".join(w4["wp4_MS"]) + " |\n|" + "---|" * len(w4["wp4_MS"]))
+        out.append("| " + " | ".join(ms(v) for v in w4["wp4_MS"].values()) + " |\n")
+    rc = res.get("wp4_recheck")
+    if rc:
+        out.append(f"### WP4 fitting re-checked on the WP5 baseline shell ({rc['material']}, "
+                   f"nominal {mm(rc['t_shell_m'])} mm)\n")
+        if rc["error"]:
+            out.append(f"Not possible: {rc['error']}\n")
+        else:
+            out.append("| " + " | ".join(rc["MS"]) + " |\n|" + "---|" * len(rc["MS"]))
+            out.append("| " + " | ".join(ms(v) for v in rc["MS"].values()) + " |\n")
+            out.append(f"Fitting mass on this shell: {rc['mass_per_fitting_kg']*1e3:.1f} g "
+                       f"(local wall reinforcement {rc['wall_local_kg']*1e3:.1f} g) - "
+                       f"**{'feasible' if rc['feasible'] else 'NOT feasible'}**.\n")
+    dm = res.get("dry_mass")
+    if dm:
+        out.append(f"Dry mass check: WP5 baseline {dm['wp5_dry_kg']:.1f} kg vs WP2 {dm['wp2_dry_kg']:.1f} kg "
+                   f"({dm['diff_pct']:+.1f} %).\n")
 
     # 5.4
     out.append("## 5.4 Sandwich panels and tank attachments\n")
@@ -129,16 +162,49 @@ def report_md(res: Result, ctx: Context) -> str:
                    f"{ms(b['MS_bolt'])} | {mm(b['t_wall_local_m'])} | {b['mass_kg']*1e3:.1f} |")
     out.append("")
 
-    # 5.3 sweep
-    if res["sweep"]:
-        out.append(f"## 5.3 Radius sweep ({base_label}"
-                   f"{', constant internal volume' if cfg['radius_sweep']['keep_internal_volume'] else ''})\n")
-        out.append("| R [m] | L [m] | t1 [mm] | driver | MS shell | m_struct [kg] | feasible | problems |\n"
-                   "|---|---|---|---|---|---|---|---|")
-        for r in res["sweep"]:
-            m_s = "-" if r["m_struct_kg"] is None else f"{r['m_struct_kg']:.2f}"
-            out.append(f"| {r['R_m']:.2f} | {r['L_m']:.2f} | {mm(r['t1_m'])} | {r['driver']} | {ms(r['MS_shell'])} | "
-                       f"{m_s} | {'yes' if r['feasible'] else 'NO'} | {'; '.join(r['problems']) or '-'} |")
+    # 5.1/5.3 geometry sweep at constant volume
+    g = res.get("geometry")
+    if g:
+        gs = cfg["geometry_sweep"]
+        out.append("## 5.1/5.3 Shell geometry at constant volume\n")
+        out.append(f"Required internal volume **V = {g['V_m3']:.3f} m3** ({g['V_note']}). For every radius the "
+                   f"cylinder length follows from V = pi R^2 L" +
+                   (" + 4/3 pi R^3 (hemispherical caps)" if cfg["shell"]["end_caps"] == "hemispherical"
+                    and cfg["volume"].get("caps_hold_propellant", True) else "") +
+                   f". Each geometry runs the full mass loop. Best = lowest `{g['objective']}` among the "
+                   f"feasible ones (converged, all margins >= 0, geometric checks passed).\n")
+        out.append("| Material | 5 bar | best R [m] | L [m] | H [m] | L/D | t1 [mm] | driver | MS Euler | MS shell | "
+                   "m_struct [kg] |\n|---|---|---|---|---|---|---|---|---|---|---|")
+        for (m, p), r in g["best"].items():
+            out.append(f"| {m} | {'yes' if p else 'no'} | {r['R_m']:.3f} | {r['L_m']:.3f} | {r['H_m']:.3f} | "
+                       f"{r['L_over_D']:.2f} | {mm(r['t1_m'])} | {r['driver']} | {ms(r['MS_euler'])} | "
+                       f"{ms(r['MS_shell'])} | {r['m_struct_kg']:.2f} |")
+        if not g["best"]:
+            out.append("| - | - | no feasible geometry in the range | | | | | | | | |")
+        if g.get("applied"):
+            out.append(f"\n**Design geometry set from the sweep** (`use_best_geometry`): R = {g['applied']['R_m']:.3f} m, "
+                       f"L = {g['applied']['L_m']:.3f} m. All single-design results below use it.\n")
+        else:
+            out.append(f"\nThe design still uses R = {cfg['shell']['R_m']} m, L = {cfg['shell']['L_m']} m from "
+                       f"`wp5_design.json`; set `geometry_sweep.use_best_geometry` to use the best one.\n")
+        bl = cfg["baseline"]
+        rows = [r for r in g["rows"] if r["material"] == bl["material"] and r["pressurised"] == bl["pressurised"]]
+        out.append(f"All geometries for the baseline ({bl['material']}, {'5 bar' if bl['pressurised'] else 'no pressure'})"
+                   f" - every case is in `geometry_sweep.csv`:\n")
+        out.append("| R [m] | L [m] | H [m] | L/D | t1 [mm] | driver | sigma [MPa] | sigma_cr Euler [MPa] | "
+                   "sigma_cr shell [MPa] | MS Euler | MS shell | m_struct [kg] | feasible | problems |")
+        out.append("|" + "---|" * 14)
+        bb = g["best"].get((bl["material"], bl["pressurised"]))
+        for r in rows:
+            star = " **(best)**" if r is bb else ""
+            if "m_struct_kg" not in r:
+                out.append(f"| {r['R_m']:.3f} | {r['L_m']:.3f} | - | - | - | - | - | - | - | - | - | - | NO | "
+                           f"{'; '.join(r['problems'])} |")
+                continue
+            out.append(f"| {r['R_m']:.3f}{star} | {r['L_m']:.3f} | {r['H_m']:.3f} | {r['L_over_D']:.2f} | {mm(r['t1_m'])} | "
+                       f"{r['driver']} | {MPa(r['sig_Pa'])} | {MPa(r['sig_cr_euler_Pa'])} | {MPa(r['sig_cr_shell_Pa'])} | "
+                       f"{ms(r['MS_euler'])} | {ms(r['MS_shell'])} | {r['m_struct_kg']:.2f} | "
+                       f"{'yes' if r['feasible'] else 'NO'} | {'; '.join(r['problems']) or '-'} |")
         out.append("")
 
     # 5.6
@@ -194,7 +260,7 @@ def print_summary(res: Result, ctx: Context) -> None:
     w4 = ctx.wp4
     base = res["baseline"]
     print(f"\nWP4 link: {w4['source']} | n_axial {ctx.n_axial:.2f} g, n_lateral {ctx.n_lateral:.2f} g | "
-          f"SF {ctx.SF:.3f} (buckling {ctx.SF_buckling:.3f}) | fitting {w4['mass_per_fitting_kg']*1e3:.1f} g, "
+          f"SF joints {ctx.SF:.3f}, buckling {ctx.SF_buckling:.3f} | fitting {w4['mass_per_fitting_kg']*1e3:.1f} g, "
           f"resultant {w4['resultant_N']:.0f} N")
     for w in all_warnings(res):
         print(f"  WARNING: {w}")
@@ -207,6 +273,16 @@ def print_summary(res: Result, ctx: Context) -> None:
         tag = "  <- baseline" if r is base else ""
         print(f"  {r['material']:<13}{'yes' if r['pressurised'] else 'no':>5}{r['t1_m']*1e3:>8.2f}{r['driver']:>15}"
               f"{b['MS_euler']:>10.1f}{b['MS_shell']:>10.3f}{r['m_struct_kg']:>11.2f}{r['m_total_kg']:>11.1f}{tag}")
+    g = res.get("geometry")
+    if g:
+        print(f"\nGeometry sweep at V = {g['V_m3']:.3f} m3 ({g['V_note']}):")
+        for (m, p), r in g["best"].items():
+            print(f"  best {m:<13} {'5 bar' if p else 'no pres.':<8} R = {r['R_m']:.3f} m, L = {r['L_m']:.3f} m, "
+                  f"H = {r['H_m']:.3f} m, t1 = {r['t1_m']*1e3:.2f} mm ({r['driver']}), m_struct = {r['m_struct_kg']:.2f} kg")
+        if not g["best"]:
+            print("  no feasible geometry in the range - see geometry_sweep.csv")
+        if g.get("applied"):
+            print(f"  -> design geometry set to R = {g['applied']['R_m']:.3f} m, L = {g['applied']['L_m']:.3f} m")
     print("\nTrade-off (weighted total, higher = better):")
     for r in res["tradeoff"]:
         print(f"  {r['material']:13s} {r['weighted_total']:.2f}")
