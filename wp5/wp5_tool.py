@@ -410,6 +410,12 @@ def validate(R: float, L: float, ctx: Context) -> list[str]:
     # separate tanks inside the shell must fit; not when the shell itself is the tank (volume.source)
     if ctx.cfg["volume"]["source"] != "propellant" and ctx.cfg["propellant_tanks"]["R_m"] >= R:
         w.append(f"tank radius {ctx.cfg['propellant_tanks']['R_m']} m does not fit in shell radius {R:.2f} m")
+    # 5.1: the shell must enclose the required volume (all propellant, incl. margin / ullage)
+    V_req, V_note = required_volume(ctx.cfg)
+    V_in = math.pi * R ** 2 * L + caps_volume(R, ctx.cfg)
+    if V_in < V_req * (1 - 1e-9):
+        w.append(f"shell volume {V_in:.3f} m3 < required {V_req:.3f} m3 ({V_note}): the propellant does not fit "
+                 f"-> L >= {length_for_volume(R, V_req, ctx.cfg):.2f} m at R = {R:.2f} m")
     lv = ctx.cfg["launcher"]
     if 2 * R > lv["fairing_diameter_m"]:
         w.append("shell diameter larger than the fairing")
@@ -472,11 +478,13 @@ def caps_volume(R: float, cfg: Config) -> float:
 def required_volume(cfg: Config) -> tuple[float, str]:
     """Internal volume the central shell has to enclose [m^3] and where it comes from.
       source 'propellant'    : V = m_prop / rho x (1 + ullage)        (shell = propellant tank)
-      source 'fixed'         : V = V_m3                                (e.g. volume needed for tanks inside)
+      source 'fixed'         : V = V_m3 x (1 + margin_fraction)        (tanks inside the shell)
       source 'current_shell' : V of the shell R_m, L_m in wp5_design.json"""
     v = cfg["volume"]
     if v["source"] == "fixed":
-        return float(v["V_m3"]), f"fixed volume V_m3 = {v['V_m3']} m3"
+        mf = v.get("margin_fraction") or 0.0
+        return (float(v["V_m3"]) * (1 + mf),
+                f"tanks V_m3 = {v['V_m3']} m3 x (1 + {mf:.2f} margin)")
     if v["source"] == "current_shell":
         R, L = cfg["shell"]["R_m"], cfg["shell"]["L_m"]
         return math.pi * R ** 2 * L + caps_volume(R, cfg), f"current shell R = {R} m, L = {L} m"
@@ -819,6 +827,8 @@ def json_safe(o: Any) -> Any:
         return None if not np.isfinite(o) else float(o)
     if isinstance(o, np.integer):
         return int(o)
+    if isinstance(o, np.bool_):
+        return bool(o)
     if isinstance(o, np.ndarray):
         return json_safe(o.tolist())
     return o

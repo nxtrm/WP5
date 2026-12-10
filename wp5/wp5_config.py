@@ -357,6 +357,9 @@ def load_config(path: str, allow_fallback: bool = False) -> Config:
         problems.append(f"volume.source must be 'propellant', 'fixed' or 'current_shell' (got '{vol['source']}')")
     if vol["source"] == "fixed" and not vol.get("V_m3"):
         problems.append("volume.source = 'fixed' needs volume.V_m3")
+    mf = vol.get("margin_fraction", 0.0)
+    if not isinstance(mf, (int, float)) or mf < 0:
+        problems.append(f"volume.margin_fraction must be a number >= 0 (got {mf!r})")
     if gs.get("objective", "m_struct_kg") not in ("m_struct_kg", "m_total_kg"):
         problems.append("geometry_sweep.objective must be 'm_struct_kg' or 'm_total_kg'")
     fm = mats.get(la["fastener_material"], {})

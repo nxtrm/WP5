@@ -104,8 +104,8 @@
     "p_atm_Pa": 1.01325e5,
     "t_min_gauge_m": 1.0e-3,
     "t_step_m": 5.0e-5,
-    "materials": ["Al7075-T73", "Al2219-T87", "Al2024-T3", "Al6061-T6", "AlLi2195-T8", "Ti6Al4V", "MgAZ31B-H24", "CFRP_QI"],
-    "_materials_note": "Names must exist in WP4 'materials' or in 'extra_materials' below. Brief: at least two dissimilar materials. CFRP_QI is treated as an isotropic quasi-isotropic laminate (E, nu, Ftu without knockdown): state this as an assumption.",
+    "materials": ["Al7075-T73", "Al2219-T87", "Al2024-T3", "Al6061-T6", "AlLi2195-T8", "Ti6Al4V", "MgAZ31B-H24"],
+    "_materials_note": "Names must exist in WP4 'materials' or in 'extra_materials' below. Brief: at least two dissimilar materials.",
     "end_caps": "hemispherical",
     "_end_caps_note": "'hemispherical' (t = p R / 2 Fty) or 'flat' (clamped plate, t = R sqrt(3 p / 4 Fty)). Caps only for the pressurised case.",
     "compressive_load": "whole_mass",
@@ -120,8 +120,7 @@
     "_note": "Materials WP5 needs that are not in WP4. SAME KEYS as WP4 'materials' plus 'nu'. Typical handbook values: VERIFY. If a material is later added to the WP4 file, delete it here (WP4 wins, a warning is printed).",
     "Al2219-T87":   {"type": "metal", "E": 73.1e9, "nu": 0.33, "Fty": 393e6, "Ftu": 475e6, "F_bry": 590e6, "F_sy": null, "density": 2840, "alpha": 22.3e-6, "kt_curve": null},
     "AlLi2195-T8":  {"type": "metal", "E": 76.0e9, "nu": 0.33, "Fty": 530e6, "Ftu": 580e6, "F_bry": 795e6, "F_sy": null, "density": 2710, "alpha": 22.0e-6, "kt_curve": null},
-    "MgAZ31B-H24":  {"type": "metal", "E": 45.0e9, "nu": 0.35, "Fty": 220e6, "Ftu": 290e6, "F_bry": 330e6, "F_sy": null, "density": 1770, "alpha": 26.0e-6, "kt_curve": null},
-    "CFRP_QI":      {"type": "composite", "E": 55e9, "nu": 0.30, "Fty": null, "Ftu": 600e6, "F_bry": 600e6, "F_sy": 70e6, "density": 1600, "alpha": 2.0e-6, "kt_curve": null, "_note": "Quasi-isotropic CFRP laminate, PLACEHOLDER values (was in the draft WP4 materials, removed in the final WP4)."}
+    "MgAZ31B-H24":  {"type": "metal", "E": 45.0e9, "nu": 0.35, "Fty": 220e6, "Ftu": 290e6, "F_bry": 330e6, "F_sy": null, "density": 1770, "alpha": 26.0e-6, "kt_curve": null}
   },
 
   "poisson_ratio": {
@@ -129,15 +128,14 @@
     "default": 0.33,
     "Al7075-T6": 0.33, "Al7075-T73": 0.33, "Al2014-T6": 0.33, "Al2024-T3": 0.33, "Al2024-T4_Ext": 0.33,
     "Al6061-T6": 0.33, "Al356-T6": 0.33, "Ti6Al4V": 0.34, "AZ91C-T6": 0.35, "Steel4130": 0.29,
-    "Steel8630": 0.29, "A286": 0.31, "A2-70": 0.29, "CFRP_QI": 0.30
+    "Steel8630": 0.29, "A286": 0.31, "A2-70": 0.29
   },
 
   "material_scores": {
     "_note": "Qualitative 1-5 scores (5 = best). Materials that are in WP4's tradeoff.qualitative_scores use the WP4 values (WP4 report 5.2: cost Table 5.1, manufacturability Table 5.2, galvanic Table 5.3); only WP5-only materials are scored here, with the same tables. A score given here overrides WP4's.",
     "Al2219-T87":  {"cost": 3.8, "manufacturability": 4.1, "galvanic_corrosion": 4, "_why": "2xxx aluminium: same scores as Al2014/2024 in WP4"},
     "AlLi2195-T8": {"cost": 1.2, "manufacturability": 3.6, "galvanic_corrosion": 4, "_why": "Al-Li rows of Tables 5.1/5.2; galvanic: Al-Cu-Li (2xxx family) -> 4 (not in Table 5.3, assumption)"},
-    "MgAZ31B-H24": {"cost": 3, "manufacturability": 2, "galvanic_corrosion": 1, "_why": "same as AZ91C-T6 in WP4"},
-    "CFRP_QI":     {"cost": 1, "manufacturability": 2, "galvanic_corrosion": 1, "_why": "PLACEHOLDER: not in the WP4 tables; carbon-aluminium is a severe galvanic couple"}
+    "MgAZ31B-H24": {"cost": 3, "manufacturability": 2, "galvanic_corrosion": 1, "_why": "same as AZ91C-T6 in WP4"}
   },
 
   "tradeoff": {
@@ -154,29 +152,32 @@
 
   "bounds": {
     "_note": "5.6: design variables must stay inside these limits.",
-    "R_m": [0.15, 1.00],
-    "L_m": [0.50, 3.00],
+    "R_m": [0.15, 0.85],
+    "L_m": [0.50, 5.00],
     "t1_m": [0.0005, 0.010],
     "n_att_per_panel": [3, 16]
   },
 
   "volume": {
     "_note": "Internal volume the central shell must enclose (5.1). 'propellant': V = propellant_kg / density x (1 + ullage) - the shell IS the propellant tank, as in brief 5.3. 'fixed': V_m3 directly (e.g. the space needed for separate tanks inside). 'current_shell': V of shell.R_m / L_m.",
-    "source": "propellant",
+    "source": "fixed",
+    "_source_note": "fixed: all propellant is in separate tanks INSIDE the cylindrical shell, max combined tank volume 1.07 m3 (V_m3).",
     "propellant_kg": null,
     "_propellant_note": "null -> mass_budget.propellant_kg. PLACEHOLDER until the WP2 propellant mass is in.",
     "density_kgm3": 1160,
     "_density_note": "PLACEHOLDER: MMH/MON-3 mixture at O/F 1.65 ~ 1160 kg/m3; hydrazine ~ 1004 kg/m3. Use the WP2 propellant.",
     "ullage_fraction": 0.10,
-    "V_m3": null,
-    "caps_hold_propellant": true,
-    "_caps_note": "true: with hemispherical end caps, V = pi R^2 L + 4/3 pi R^3 (the caps are part of the tank)."
+    "V_m3": 1.07,
+    "margin_fraction": 0.10,
+    "_margin_note": "PLACEHOLDER, justify in the report. Only for source = fixed: required V = V_m3 x (1 + margin_fraction), for tank supports, insulation, feed lines and clearances (the propellant source uses ullage_fraction instead). Volumes use the mid-plane radius R; the 1-2 mm wall is covered by this margin.",
+    "caps_hold_propellant": false,
+    "_caps_note": "true: with hemispherical end caps, V = pi R^2 L + 4/3 pi R^3 (the caps are part of the tank). false (tanks inside the cylinder): only pi R^2 L counts."
   },
 
   "geometry_sweep": {
     "_note": "5.1/5.3: every radius in R_m, with L from the required volume, runs the full mass loop for every material and pressure case listed. Feasible = converged, all margins >= 0, inside bounds and the checks below. Best = lowest 'objective'. Results: report table, geometry_sweep.png, geometry_sweep.csv.",
     "enabled": true,
-    "R_m": {"min": 0.15, "max": 0.80, "step": 0.025},
+    "R_m": {"min": 0.15, "max": 0.85, "step": 0.025},
     "materials": ["Al7075-T73", "Al2219-T87"],
     "_materials_note": "empty list -> baseline material only",
     "pressurised": [false, true],

@@ -46,7 +46,9 @@ marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cann
    contingency) and total solar-array/RTG mass including its WP4 fittings.
 
 4b. **Geometry sweep at constant volume.** `required_volume()` gives the volume the shell
-   must hold (`volume` block). `sweep_geometry()` tries every radius in
+   must hold (`volume` block; with `source = fixed` it is the tank volume `V_m3` times
+   `1 + margin_fraction`). `validate()` warns when the design shell is smaller than that
+   volume. `sweep_geometry()` tries every radius in
    `geometry_sweep.R_m`; `length_for_volume()` sets L so that pi R^2 L (+ cap volume) equals
    that volume. Every (R, L) runs `converge()` for each listed material and pressure case.
    Candidates that do not converge, have a negative margin, or break a bound or constraint

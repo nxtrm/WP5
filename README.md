@@ -42,8 +42,11 @@ which uses the PLACEHOLDER `wp4.fallback` values and marks the report **NOT FOR 
    fitting on that shell; send WP4 the final shell material + `t1`.
 
 ## Shell geometry (R and L) from the volume
-`volume` sets the internal volume the central shell must hold (default: propellant mass /
-density x (1 + ullage), i.e. the shell is the propellant tank). `geometry_sweep` tries every
+`volume` sets the internal volume the central shell must hold. Current setting: `source = fixed`,
+all propellant tanks (max 1.07 m3 combined) sit inside the cylindrical part, so
+V = `V_m3` x (1 + `margin_fraction`) with only pi R^2 L counted (`caps_hold_propellant = false`).
+Alternative: `source = propellant` (propellant mass / density x (1 + ullage), the shell is the
+tank). The design shell (`shell.R_m`, `L_m`) is checked against this volume. `geometry_sweep` tries every
 radius in its range; the length follows from the volume, so every candidate holds the same
 volume. Each candidate runs the full mass loop (pressure, Euler + shell buckling, brackets),
 for every material and pressure case listed. The report ranks them and marks the lightest

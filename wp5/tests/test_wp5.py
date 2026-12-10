@@ -118,8 +118,9 @@ def test_wp4_fitting_rechecked_on_shell(ctx):
     assert not weak["feasible"] and weak["MS"]["wall_bearing_thermal"] < 0
     msgs = T.wp4_consistency(dict(material="MgAZ31B-H24", t1_m=0.002), ctx, weak)
     assert any("FAILS on the WP5 shell" in m for m in msgs)
-    cfrp = C.wp4_recheck_wall("CFRP_QI", 0.002, ctx.mats)               # no Fty -> cannot check
-    assert cfrp["error"]
+    mats = dict(ctx.mats, NoFty=dict(ctx.mats["Al7075-T73"], Fty=None))
+    no_fty = C.wp4_recheck_wall("NoFty", 0.002, mats)                    # no Fty -> cannot check
+    assert no_fty["error"]
 
 
 def test_missing_wp4_module_stops_by_default(tmp_path):
@@ -241,11 +242,41 @@ def test_buckling_drives_when_gauge_is_thin(cfg):
 
 
 def test_length_for_volume_keeps_the_volume(cfg):
-    V, _ = T.required_volume(cfg)
+    c = copy.deepcopy(cfg)
+    c["volume"].update(source="propellant", propellant_kg=None, caps_hold_propellant=True)
+    c["shell"]["end_caps"] = "hemispherical"
+    V, _ = T.required_volume(c)
     assert V == pytest.approx(300.0 / 1160 * 1.10)                    # propellant / rho x (1 + ullage)
     for R in (0.2, 0.3, 0.35):
-        L = T.length_for_volume(R, V, cfg)
+        L = T.length_for_volume(R, V, c)
         assert math.pi * R**2 * L + 4 / 3 * math.pi * R**3 == pytest.approx(V)   # hemispherical caps
+
+
+def test_fixed_tank_volume_applies_margin_and_uses_cylinder_only(cfg):
+    c = copy.deepcopy(cfg)
+    c["volume"].update(source="fixed", V_m3=1.07, margin_fraction=0.2, caps_hold_propellant=False)
+    V, note = T.required_volume(c)
+    assert V == pytest.approx(1.07 * 1.2) and "margin" in note
+    assert T.length_for_volume(0.5, V, c) == pytest.approx(V / (math.pi * 0.25))   # caps not counted
+
+
+def test_shell_too_small_for_tanks_is_flagged(cfg):
+    c = copy.deepcopy(cfg)
+    c["volume"].update(source="fixed", V_m3=1.07, margin_fraction=0.1, caps_hold_propellant=False)
+    L_min = 1.07 * 1.1 / (math.pi * 0.5**2)
+    assert not any("does not fit" in w for w in T.validate(0.5, L_min * 1.001, C.Context(c)))
+    msgs = [w for w in T.validate(0.5, L_min * 0.95, C.Context(c)) if "propellant does not fit" in w]
+    assert msgs and f"L >= {L_min:.2f}" in msgs[0]
+
+
+@pytest.mark.parametrize("val", [-0.1, None, "10%"])
+def test_bad_volume_margin_stops(tmp_path, val):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    d["volume"]["margin_fraction"] = val
+    open(p, "w").write(json.dumps(d))
+    with pytest.raises(SystemExit, match="margin_fraction"):
+        C.load_config(p)
 
 
 def test_geometry_sweep_picks_lightest_feasible(cfg):
