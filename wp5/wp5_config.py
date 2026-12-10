@@ -349,6 +349,16 @@ def load_config(path: str, allow_fallback: bool = False) -> Config:
             problems.append(f"fastener size '{s}' not in the WP4 catalogue")
     if cfg["baseline"]["material"] not in cfg["shell"]["materials"]:
         problems.append(f"baseline.material '{cfg['baseline']['material']}' must be one of shell.materials")
+    gs, vol = cfg["geometry_sweep"], cfg["volume"]
+    for m in gs.get("materials") or []:
+        if m not in mats:
+            problems.append(f"geometry_sweep material '{m}' is not defined")
+    if vol["source"] not in ("propellant", "fixed", "current_shell"):
+        problems.append(f"volume.source must be 'propellant', 'fixed' or 'current_shell' (got '{vol['source']}')")
+    if vol["source"] == "fixed" and not vol.get("V_m3"):
+        problems.append("volume.source = 'fixed' needs volume.V_m3")
+    if gs.get("objective", "m_struct_kg") not in ("m_struct_kg", "m_total_kg"):
+        problems.append("geometry_sweep.objective must be 'm_struct_kg' or 'm_total_kg'")
     fm = mats.get(la["fastener_material"], {})
     if fm and not (fm.get("Fty") or fm.get("Ftu")):
         problems.append(f"fastener material '{la['fastener_material']}' needs Fty (bolt tension / shear check)")

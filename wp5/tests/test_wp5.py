@@ -240,9 +240,54 @@ def test_buckling_drives_when_gauge_is_thin(cfg):
     assert 0 <= r["buckling"]["MS_shell"] < 0.1          # thinnest passing step
 
 
-def test_sweep_keeps_panels_inside_shell(cfg):
-    for row in T.sweep_radius(cfg):
-        assert not any("outside the shell" in p for p in row["problems"])
+def test_length_for_volume_keeps_the_volume(cfg):
+    V, _ = T.required_volume(cfg)
+    assert V == pytest.approx(300.0 / 1160 * 1.10)                    # propellant / rho x (1 + ullage)
+    for R in (0.2, 0.3, 0.35):
+        L = T.length_for_volume(R, V, cfg)
+        assert math.pi * R**2 * L + 4 / 3 * math.pi * R**3 == pytest.approx(V)   # hemispherical caps
+
+
+def test_geometry_sweep_picks_lightest_feasible(cfg):
+    g = T.sweep_geometry(cfg)
+    assert g["best"], "at least one feasible geometry"
+    for (m, p), best in g["best"].items():
+        ok = [r for r in g["rows"] if r["material"] == m and r["pressurised"] == p and r["feasible"]]
+        assert best["m_struct_kg"] == pytest.approx(min(r["m_struct_kg"] for r in ok))
+        assert min(best["MS_euler"], best["MS_shell"]) >= 0
+    for r in g["rows"]:
+        assert not any("outside the shell" in x for x in r["problems"])   # decks scale with L
+        if r["L_m"] <= 0:
+            assert not r["feasible"] and "end caps" in r["problems"][0]
+
+
+def test_geometry_sweep_respects_constraints(cfg):
+    c = copy.deepcopy(cfg)
+    c["geometry_sweep"]["constraints"]["H_min_m"] = 2.0
+    for r in T.sweep_geometry(c)["rows"]:
+        if r["feasible"]:
+            assert r["H_m"] >= 2.0
+
+
+def test_thin_gauge_makes_buckling_drive_in_sweep(cfg):
+    c = copy.deepcopy(cfg)
+    c["shell"]["t_min_gauge_m"] = 1e-4
+    c["geometry_sweep"]["pressurised"] = [False]
+    rows = [r for r in T.sweep_geometry(c)["rows"] if r.get("driver")]
+    assert any(r["driver"] == "buckling" for r in rows)
+
+
+def test_use_best_geometry_changes_the_design(tmp_path):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    d["geometry_sweep"]["use_best_geometry"] = True
+    open(p, "w").write(json.dumps(d))
+    out = tmp_path / "out"
+    assert T.main([p, "--out", str(out), "--no-plots"]) == 0
+    s = json.loads((out / "summary.json").read_text())
+    applied = s["geometry"]["applied"]
+    assert s["baseline"]["R_m"] == pytest.approx(applied["R_m"])
+    assert (out / "geometry_sweep.csv").exists()
 
 
 # --------------------------------------------------------------------------- end to end

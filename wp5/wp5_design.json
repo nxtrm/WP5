@@ -154,17 +154,45 @@
 
   "bounds": {
     "_note": "5.6: design variables must stay inside these limits.",
-    "R_m": [0.30, 1.00],
+    "R_m": [0.15, 1.00],
     "L_m": [0.50, 3.00],
     "t1_m": [0.0005, 0.010],
     "n_att_per_panel": [3, 16]
   },
 
-  "radius_sweep": {
+  "volume": {
+    "_note": "Internal volume the central shell must enclose (5.1). 'propellant': V = propellant_kg / density x (1 + ullage) - the shell IS the propellant tank, as in brief 5.3. 'fixed': V_m3 directly (e.g. the space needed for separate tanks inside). 'current_shell': V of shell.R_m / L_m.",
+    "source": "propellant",
+    "propellant_kg": null,
+    "_propellant_note": "null -> mass_budget.propellant_kg. PLACEHOLDER until the WP2 propellant mass is in.",
+    "density_kgm3": 1160,
+    "_density_note": "PLACEHOLDER: MMH/MON-3 mixture at O/F 1.65 ~ 1160 kg/m3; hydrazine ~ 1004 kg/m3. Use the WP2 propellant.",
+    "ullage_fraction": 0.10,
+    "V_m3": null,
+    "caps_hold_propellant": true,
+    "_caps_note": "true: with hemispherical end caps, V = pi R^2 L + 4/3 pi R^3 (the caps are part of the tank)."
+  },
+
+  "geometry_sweep": {
+    "_note": "5.1/5.3: every radius in R_m, with L from the required volume, runs the full mass loop for every material and pressure case listed. Feasible = converged, all margins >= 0, inside bounds and the checks below. Best = lowest 'objective'. Results: report table, geometry_sweep.png, geometry_sweep.csv.",
     "enabled": true,
-    "R_m": {"min": 0.35, "max": 0.80, "step": 0.05},
-    "keep_internal_volume": true,
-    "_note": "Uses the baseline material. With keep_internal_volume the length follows L = V / (pi R^2) and the panel positions are scaled with L."
+    "R_m": {"min": 0.15, "max": 0.80, "step": 0.025},
+    "materials": ["Al7075-T73", "Al2219-T87"],
+    "_materials_note": "empty list -> baseline material only",
+    "pressurised": [false, true],
+    "objective": "m_struct_kg",
+    "_objective_note": "'m_struct_kg' (WP5 structure) or 'm_total_kg' (whole spacecraft)",
+    "constraints": {
+      "H_min_m": null,
+      "H_max_m": null,
+      "L_over_D_min": null,
+      "L_over_D_max": null,
+      "_note": "null = not used. Example: H_min_m = 2.22 if the stowed solar array panels (1.125 x 2.222 m, WP4) must fit along the structure."
+    },
+    "scale_panels_with_L": true,
+    "_scale_note": "true: deck heights z_m scale with L / shell.L_m, so the decks stay inside every candidate shell.",
+    "use_best_geometry": false,
+    "_use_best_note": "false: the sweep only ranks the geometries, the design keeps shell.R_m / L_m. true: the best geometry for the baseline case becomes the design (used for every single-design result)."
   },
 
   "convergence": {

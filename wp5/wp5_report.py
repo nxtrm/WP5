@@ -162,16 +162,49 @@ def report_md(res: Result, ctx: Context) -> str:
                    f"{ms(b['MS_bolt'])} | {mm(b['t_wall_local_m'])} | {b['mass_kg']*1e3:.1f} |")
     out.append("")
 
-    # 5.3 sweep
-    if res["sweep"]:
-        out.append(f"## 5.3 Radius sweep ({base_label}"
-                   f"{', constant internal volume' if cfg['radius_sweep']['keep_internal_volume'] else ''})\n")
-        out.append("| R [m] | L [m] | t1 [mm] | driver | MS shell | m_struct [kg] | feasible | problems |\n"
-                   "|---|---|---|---|---|---|---|---|")
-        for r in res["sweep"]:
-            m_s = "-" if r["m_struct_kg"] is None else f"{r['m_struct_kg']:.2f}"
-            out.append(f"| {r['R_m']:.2f} | {r['L_m']:.2f} | {mm(r['t1_m'])} | {r['driver']} | {ms(r['MS_shell'])} | "
-                       f"{m_s} | {'yes' if r['feasible'] else 'NO'} | {'; '.join(r['problems']) or '-'} |")
+    # 5.1/5.3 geometry sweep at constant volume
+    g = res.get("geometry")
+    if g:
+        gs = cfg["geometry_sweep"]
+        out.append("## 5.1/5.3 Shell geometry at constant volume\n")
+        out.append(f"Required internal volume **V = {g['V_m3']:.3f} m3** ({g['V_note']}). For every radius the "
+                   f"cylinder length follows from V = pi R^2 L" +
+                   (" + 4/3 pi R^3 (hemispherical caps)" if cfg["shell"]["end_caps"] == "hemispherical"
+                    and cfg["volume"].get("caps_hold_propellant", True) else "") +
+                   f". Each geometry runs the full mass loop. Best = lowest `{g['objective']}` among the "
+                   f"feasible ones (converged, all margins >= 0, geometric checks passed).\n")
+        out.append("| Material | 5 bar | best R [m] | L [m] | H [m] | L/D | t1 [mm] | driver | MS Euler | MS shell | "
+                   "m_struct [kg] |\n|---|---|---|---|---|---|---|---|---|---|---|")
+        for (m, p), r in g["best"].items():
+            out.append(f"| {m} | {'yes' if p else 'no'} | {r['R_m']:.3f} | {r['L_m']:.3f} | {r['H_m']:.3f} | "
+                       f"{r['L_over_D']:.2f} | {mm(r['t1_m'])} | {r['driver']} | {ms(r['MS_euler'])} | "
+                       f"{ms(r['MS_shell'])} | {r['m_struct_kg']:.2f} |")
+        if not g["best"]:
+            out.append("| - | - | no feasible geometry in the range | | | | | | | | |")
+        if g.get("applied"):
+            out.append(f"\n**Design geometry set from the sweep** (`use_best_geometry`): R = {g['applied']['R_m']:.3f} m, "
+                       f"L = {g['applied']['L_m']:.3f} m. All single-design results below use it.\n")
+        else:
+            out.append(f"\nThe design still uses R = {cfg['shell']['R_m']} m, L = {cfg['shell']['L_m']} m from "
+                       f"`wp5_design.json`; set `geometry_sweep.use_best_geometry` to use the best one.\n")
+        bl = cfg["baseline"]
+        rows = [r for r in g["rows"] if r["material"] == bl["material"] and r["pressurised"] == bl["pressurised"]]
+        out.append(f"All geometries for the baseline ({bl['material']}, {'5 bar' if bl['pressurised'] else 'no pressure'})"
+                   f" - every case is in `geometry_sweep.csv`:\n")
+        out.append("| R [m] | L [m] | H [m] | L/D | t1 [mm] | driver | sigma [MPa] | sigma_cr Euler [MPa] | "
+                   "sigma_cr shell [MPa] | MS Euler | MS shell | m_struct [kg] | feasible | problems |")
+        out.append("|" + "---|" * 14)
+        bb = g["best"].get((bl["material"], bl["pressurised"]))
+        for r in rows:
+            star = " **(best)**" if r is bb else ""
+            if "m_struct_kg" not in r:
+                out.append(f"| {r['R_m']:.3f} | {r['L_m']:.3f} | - | - | - | - | - | - | - | - | - | - | NO | "
+                           f"{'; '.join(r['problems'])} |")
+                continue
+            out.append(f"| {r['R_m']:.3f}{star} | {r['L_m']:.3f} | {r['H_m']:.3f} | {r['L_over_D']:.2f} | {mm(r['t1_m'])} | "
+                       f"{r['driver']} | {MPa(r['sig_Pa'])} | {MPa(r['sig_cr_euler_Pa'])} | {MPa(r['sig_cr_shell_Pa'])} | "
+                       f"{ms(r['MS_euler'])} | {ms(r['MS_shell'])} | {r['m_struct_kg']:.2f} | "
+                       f"{'yes' if r['feasible'] else 'NO'} | {'; '.join(r['problems']) or '-'} |")
         out.append("")
 
     # 5.6
@@ -240,6 +273,16 @@ def print_summary(res: Result, ctx: Context) -> None:
         tag = "  <- baseline" if r is base else ""
         print(f"  {r['material']:<13}{'yes' if r['pressurised'] else 'no':>5}{r['t1_m']*1e3:>8.2f}{r['driver']:>15}"
               f"{b['MS_euler']:>10.1f}{b['MS_shell']:>10.3f}{r['m_struct_kg']:>11.2f}{r['m_total_kg']:>11.1f}{tag}")
+    g = res.get("geometry")
+    if g:
+        print(f"\nGeometry sweep at V = {g['V_m3']:.3f} m3 ({g['V_note']}):")
+        for (m, p), r in g["best"].items():
+            print(f"  best {m:<13} {'5 bar' if p else 'no pres.':<8} R = {r['R_m']:.3f} m, L = {r['L_m']:.3f} m, "
+                  f"H = {r['H_m']:.3f} m, t1 = {r['t1_m']*1e3:.2f} mm ({r['driver']}), m_struct = {r['m_struct_kg']:.2f} kg")
+        if not g["best"]:
+            print("  no feasible geometry in the range - see geometry_sweep.csv")
+        if g.get("applied"):
+            print(f"  -> design geometry set to R = {g['applied']['R_m']:.3f} m, L = {g['applied']['L_m']:.3f} m")
     print("\nTrade-off (weighted total, higher = better):")
     for r in res["tradeoff"]:
         print(f"  {r['material']:13s} {r['weighted_total']:.2f}")

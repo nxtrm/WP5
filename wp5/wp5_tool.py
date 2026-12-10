@@ -3,7 +3,7 @@ AE2111-I WP5 - main structural shell (same structure as wp4/wp4_tool.py)
 
   5.2   shell thickness t1 from the 5 bar internal pressure + end caps
   5.3   Euler column buckling (eq. 4.1) and shell buckling (eq. 4.2-4.4),
-        with and without pressure; effect of pressure; radius sweep
+        with and without pressure; effect of pressure; geometry sweep at constant volume
   5.4   sandwich panel mass, tank attachments scaled from the WP4 fitting
   5.5   loads per L-attachment, L-bracket + bolt sizing (yield, bearing,
         pull-through, same checks as WP4), loads into the shell Bx, By, Bz
@@ -19,7 +19,7 @@ and re-checked on the WP5 shell. See wp5_config.py.
 Run:  python wp5_tool.py [wp5_design.json] [--out DIR] [--no-plots] [--allow-fallback]
 Outputs (analysis_options.output_dir): report_wp5.md, summary.json,
 materials.csv and figures. 'baseline' in the JSON selects THE design used for
-every single-design result (breakdown, brackets, sweep, sensitivity, debris).
+every single-design result (breakdown, brackets, sensitivity, debris).
 """
 
 from __future__ import annotations
@@ -407,7 +407,8 @@ def validate(R: float, L: float, ctx: Context) -> list[str]:
             if spec["kind"] == "qualitative" and c not in qual.get(name, {}):
                 w.append(f"trade-off score missing: '{name}' has no '{c}' score in WP4 qualitative_scores or "
                          f"WP5 material_scores (its trade-off total becomes nan)")
-    if ctx.cfg["propellant_tanks"]["R_m"] >= R:
+    # separate tanks inside the shell must fit; not when the shell itself is the tank (volume.source)
+    if ctx.cfg["volume"]["source"] != "propellant" and ctx.cfg["propellant_tanks"]["R_m"] >= R:
         w.append(f"tank radius {ctx.cfg['propellant_tanks']['R_m']} m does not fit in shell radius {R:.2f} m")
     lv = ctx.cfg["launcher"]
     if 2 * R > lv["fairing_diameter_m"]:
@@ -457,33 +458,140 @@ def check_bounds(r: Result, ctx: Context) -> dict[str, Result]:
             for k in ("R_m", "L_m", "t1_m")}
 
 
-def sweep_radius(cfg: Config) -> list[Result]:
-    """Baseline material, R varied. With keep_internal_volume, L = V / (pi R^2) and the
-    panel positions z_m are scaled by L / L0 so the layout stays inside the shell."""
-    sw, s, bl, b = cfg["radius_sweep"], cfg["shell"], cfg["baseline"], cfg["bounds"]
-    L0 = s["L_m"]
-    V = math.pi * s["R_m"] ** 2 * L0
-    rows = []
-    for R in expand(sw["R_m"]):
-        L = V / (math.pi * R ** 2) if sw["keep_internal_volume"] else L0
-        c2 = copy.deepcopy(cfg)
+# ======================================================================================
+# 5.1 / 5.3 Geometry sweep at constant volume
+# ======================================================================================
+
+def caps_volume(R: float, cfg: Config) -> float:
+    """Volume inside the two end caps that also holds propellant (hemispherical caps only)."""
+    if not cfg["volume"].get("caps_hold_propellant", True):
+        return 0.0
+    return 4 / 3 * math.pi * R ** 3 if cfg["shell"]["end_caps"] == "hemispherical" else 0.0
+
+
+def required_volume(cfg: Config) -> tuple[float, str]:
+    """Internal volume the central shell has to enclose [m^3] and where it comes from.
+      source 'propellant'    : V = m_prop / rho x (1 + ullage)        (shell = propellant tank)
+      source 'fixed'         : V = V_m3                                (e.g. volume needed for tanks inside)
+      source 'current_shell' : V of the shell R_m, L_m in wp5_design.json"""
+    v = cfg["volume"]
+    if v["source"] == "fixed":
+        return float(v["V_m3"]), f"fixed volume V_m3 = {v['V_m3']} m3"
+    if v["source"] == "current_shell":
+        R, L = cfg["shell"]["R_m"], cfg["shell"]["L_m"]
+        return math.pi * R ** 2 * L + caps_volume(R, cfg), f"current shell R = {R} m, L = {L} m"
+    m = v["propellant_kg"] if v.get("propellant_kg") is not None else cfg["mass_budget"]["propellant_kg"]
+    V = m / v["density_kgm3"] * (1 + v["ullage_fraction"])
+    return V, (f"propellant {m:.1f} kg / {v['density_kgm3']:.0f} kg/m3 x "
+               f"(1 + {v['ullage_fraction']:.2f} ullage)")
+
+
+def length_for_volume(R: float, V: float, cfg: Config) -> float:
+    """Cylindrical length L so that pi R^2 L + cap volume = V (<= 0: the caps alone are too big)."""
+    return (V - caps_volume(R, cfg)) / (math.pi * R ** 2)
+
+
+def _geometry_cfg(cfg: Config, R: float, L: float) -> Config:
+    """Copy of cfg with the shell set to (R, L); panel heights scaled with L if configured."""
+    c2 = copy.deepcopy(cfg)
+    L0 = cfg["shell"]["L_m"]
+    if cfg["geometry_sweep"].get("scale_panels_with_L", True) and L > 0 and L0 > 0:
         for p in c2["transverse_panels"]["list"]:
             p["z_m"] *= L / L0
+    c2["shell"]["R_m"], c2["shell"]["L_m"] = R, L
+    return c2
+
+
+def sweep_geometry(cfg: Config) -> Result:
+    """Every radius in geometry_sweep.R_m with L from the required volume, for every material
+    and pressure case listed. Each geometry runs the full mass loop (shell + buckling +
+    brackets + panels). A geometry is feasible when it converges with all margins >= 0 and
+    passes the geometric checks; the best one per case has the lowest 'objective'."""
+    gs, b = cfg["geometry_sweep"], cfg["bounds"]
+    V, V_note = required_volume(cfg)
+    mats = gs.get("materials") or [cfg["baseline"]["material"]]
+    press = gs.get("pressurised") or [cfg["baseline"]["pressurised"]]
+    con = gs.get("constraints", {})
+    lv = cfg["launcher"]
+    rows = []
+    for R in expand(gs["R_m"]):
+        L = length_for_volume(R, V, cfg)
+        H = L + (2 * R if cfg["shell"]["end_caps"] == "hemispherical" else 0.0)
+        geo = dict(R_m=R, L_m=L, H_m=H, L_over_D=L / (2 * R))
+        if L <= 0:
+            for m in mats:
+                for p in press:
+                    rows.append(geo | dict(material=m, pressurised=p, feasible=False, converged=False,
+                                           problems=["end caps alone are larger than the required volume"],
+                                           notes=[]))
+            continue
+        c2 = _geometry_cfg(cfg, R, L)
         ctx = Context(c2)
-        problems = [x for x in validate(R, L, ctx) if "trade-off score" not in x]
+        checks = [x for x in validate(R, L, ctx) if "trade-off score" not in x]
+        notes = [x for x in checks if "launch adapter" in x]                # mismatch = note only
+        problems = [x for x in checks if "launch adapter" not in x and "fairing" not in x]
         for key, val in (("R_m", R), ("L_m", L)):
             if not b[key][0] <= val <= b[key][1]:
                 problems.append(f"{key} = {val:.3f} outside bounds {b[key]}")
-        if cfg["propellant_tanks"]["R_m"] >= R:
-            rows.append(dict(R_m=R, L_m=L, t1_m=None, m_struct_kg=None, driver="-", MS_shell=None,
-                             converged=False, feasible=False, problems=problems))
-            continue
-        r = converge(bl["material"], bl["pressurised"], ctx, R, L)
-        hard = [x for x in problems if "launch adapter" not in x]       # adapter mismatch = note only
-        rows.append(dict(R_m=R, L_m=L, t1_m=r["t1_m"], m_struct_kg=r["m_struct_kg"], driver=r["driver"],
-                         MS_shell=r["buckling"]["MS_shell"], converged=r["converged"],
-                         feasible=not hard and r["converged"], problems=problems))
-    return rows
+        if 2 * R > lv["fairing_diameter_m"]:
+            problems.append("diameter larger than the fairing")
+        if H > lv["fairing_height_m"]:
+            problems.append(f"total height {H:.2f} m larger than the fairing")
+        if con.get("H_min_m") is not None and H < con["H_min_m"]:
+            problems.append(f"total height {H:.2f} m < H_min {con['H_min_m']} m")
+        if con.get("H_max_m") is not None and H > con["H_max_m"]:
+            problems.append(f"total height {H:.2f} m > H_max {con['H_max_m']} m")
+        if con.get("L_over_D_min") is not None and L / (2 * R) < con["L_over_D_min"]:
+            problems.append(f"L/D = {L/(2*R):.2f} < {con['L_over_D_min']}")
+        if con.get("L_over_D_max") is not None and L / (2 * R) > con["L_over_D_max"]:
+            problems.append(f"L/D = {L/(2*R):.2f} > {con['L_over_D_max']}")
+        for m in mats:
+            for p in press:
+                try:
+                    r = converge(m, p, ctx, R, L)
+                except RuntimeError as e:                          # e.g. no bracket / thickness found
+                    rows.append(geo | dict(material=m, pressurised=p, feasible=False, converged=False,
+                                           problems=problems + [str(e)], notes=notes))
+                    continue
+                bk = r["buckling"]
+                ms_min = min(bk["MS_euler"], bk["MS_shell"], bk.get("MS_pressure", math.inf))
+                rows.append(geo | dict(
+                    material=m, pressurised=p, t1_m=r["t1_m"], driver=r["driver"],
+                    sig_Pa=bk["sig"], sig_cr_euler_Pa=bk["sig_cr_euler"], sig_cr_shell_Pa=bk["sig_cr_shell"],
+                    MS_euler=bk["MS_euler"], MS_shell=bk["MS_shell"], MS_pressure=bk.get("MS_pressure", math.inf),
+                    m_shell_kg=r["masses_kg"]["shell"], m_caps_kg=r["masses_kg"]["caps"],
+                    m_struct_kg=r["m_struct_kg"], m_total_kg=r["m_total_kg"], converged=r["converged"],
+                    feasible=r["converged"] and ms_min >= 0 and not problems,
+                    problems=problems, notes=notes))
+    obj = gs.get("objective", "m_struct_kg")
+    best = {}
+    for m in mats:
+        for p in press:
+            ok = [r for r in rows if r["material"] == m and r["pressurised"] == p and r["feasible"]]
+            if ok:   # lowest objective; tie -> larger smallest buckling margin
+                best[(m, p)] = min(ok, key=lambda r: (round(r[obj], 6), -min(r["MS_euler"], r["MS_shell"])))
+    bl = cfg["baseline"]
+    return dict(V_m3=V, V_note=V_note, objective=obj, rows=rows, best=best,
+                best_baseline=best.get((bl["material"], bl["pressurised"])))
+
+
+def write_geometry_csv(geometry: Result, path: str) -> None:
+    cols = ["material", "pressurised", "R_m", "L_m", "H_m", "L_over_D", "t1_m", "driver", "MS_euler",
+            "MS_shell", "MS_pressure", "m_shell_kg", "m_caps_kg", "m_struct_kg", "m_total_kg", "feasible"]
+    with open(path, "w", newline="") as f:
+        wr = csv.writer(f)
+        wr.writerow(cols + ["problems"])
+        for r in geometry["rows"]:
+            vals = [r.get(c) for c in cols]
+            vals = [round(v, 5) if isinstance(v, float) and math.isfinite(v) else v for v in vals]
+            wr.writerow(vals + ["; ".join(r["problems"])])
+
+
+def apply_geometry(cfg: Config, R: float, L: float) -> None:
+    """Make (R, L) the design geometry (panel heights scaled with L, as in the sweep)."""
+    c2 = _geometry_cfg(cfg, R, L)
+    cfg["shell"]["R_m"], cfg["shell"]["L_m"] = R, L
+    cfg["transverse_panels"]["list"] = c2["transverse_panels"]["list"]
 
 
 def sensitivity(cfg: Config) -> list[Result]:
@@ -616,7 +724,7 @@ def impact_risk(penet: list[Result], ctx: Context) -> Optional[Result]:
 # Plots
 # ======================================================================================
 
-def make_plots(results: list[Result], base: Result, sweep: list[Result], ctx: Context,
+def make_plots(results: list[Result], base: Result, geometry: Optional[Result], ctx: Context,
                out_dir: str) -> list[str]:
     try:
         import matplotlib
@@ -650,20 +758,8 @@ def make_plots(results: list[Result], base: Result, sweep: list[Result], ctx: Co
     ax.set(ylabel="structure mass [kg]"); ax.grid(True, axis="y"); ax.legend(); fig.tight_layout()
     files.append(os.path.join(out_dir, "material_comparison.png")); fig.savefig(files[-1], dpi=200); plt.close(fig)
 
-    done = [r for r in sweep if r["m_struct_kg"] is not None]
-    if done:
-        fig, ax = plt.subplots(figsize=(6, 4))
-        ok = [r for r in done if r["feasible"]]
-        bad = [r for r in done if not r["feasible"]]
-        ax.plot([r["R_m"] for r in done], [r["m_struct_kg"] for r in done], "-", color="0.6")
-        ax.plot([r["R_m"] for r in ok], [r["m_struct_kg"] for r in ok], "o", label="feasible")
-        if bad:
-            ax.plot([r["R_m"] for r in bad], [r["m_struct_kg"] for r in bad], "x", label="violates a check")
-        ax.axvline(s["R_m"], ls="--", color="0.4", lw=1, label="design R")
-        ax.set(xlabel="shell radius R [m]", ylabel="structure mass [kg]",
-               title=f"Radius sweep ({base['material']})")
-        ax.grid(True); ax.legend(); fig.tight_layout()
-        files.append(os.path.join(out_dir, "radius_sweep.png")); fig.savefig(files[-1], dpi=200); plt.close(fig)
+    if geometry and any("m_struct_kg" in r for r in geometry["rows"]):
+        files.append(plot_geometry(geometry, ctx, out_dir, plt))
 
     fig, ax = plt.subplots(figsize=(6, 4))
     for r in results:
@@ -674,6 +770,45 @@ def make_plots(results: list[Result], base: Result, sweep: list[Result], ctx: Co
     files.append(os.path.join(out_dir, "convergence.png")); fig.savefig(files[-1], dpi=200); plt.close(fig)
     return files
 
+
+
+def plot_geometry(geometry: Result, ctx: Context, out_dir: str, plt) -> str:
+    """2x2 figure of the constant-volume sweep: structure mass, buckling margins, shape and t1
+    against R. One line per material / pressure case; best feasible geometry marked."""
+    fig, ax = plt.subplots(2, 2, figsize=(11, 8))
+    cases = sorted({(r["material"], r["pressurised"]) for r in geometry["rows"]})
+    for m, p in cases:
+        rs = [r for r in geometry["rows"] if r["material"] == m and r["pressurised"] == p and "m_struct_kg" in r]
+        if not rs:
+            continue
+        lab = f"{m}, {'5 bar' if p else 'no pressure'}"
+        R = [r["R_m"] for r in rs]
+        line, = ax[0, 0].plot(R, [r["m_struct_kg"] for r in rs], "-", label=lab)
+        bad = [r for r in rs if not r["feasible"]]
+        ax[0, 0].plot([r["R_m"] for r in bad], [r["m_struct_kg"] for r in bad], "x", color=line.get_color())
+        b = geometry["best"].get((m, p))
+        if b:
+            ax[0, 0].plot(b["R_m"], b["m_struct_kg"], "o", ms=9, mfc="none", color=line.get_color())
+        ax[0, 1].semilogy(R, [max(r["MS_euler"], 1e-3) for r in rs], "--", color=line.get_color())
+        ax[0, 1].semilogy(R, [max(r["MS_shell"], 1e-3) for r in rs], "-", color=line.get_color())
+        ax[1, 1].plot(R, [r["t1_m"] * 1e3 for r in rs], "-", color=line.get_color(), label=lab)
+    geo = sorted({(r["R_m"], r["L_m"], r["H_m"]) for r in geometry["rows"] if r["L_m"] > 0})
+    ax[1, 0].plot([g[0] for g in geo], [g[1] for g in geo], "-", label="cylinder length L")
+    ax[1, 0].plot([g[0] for g in geo], [g[2] for g in geo], "--", label="total height H (with caps)")
+    ax[0, 0].set(xlabel="R [m]", ylabel="structure mass [kg]",
+                 title=f"Constant volume V = {geometry['V_m3']:.3f} m$^3$ (o = best, x = violates a check)")
+    ax[0, 1].set(xlabel="R [m]", ylabel="margin of safety (log)", title="Buckling: Euler (dashed), shell (solid)")
+    ax[1, 0].set(xlabel="R [m]", ylabel="[m]", title="Shape for the required volume")
+    ax[1, 1].set(xlabel="R [m]", ylabel="t1 [mm]", title="Shell thickness")
+    ax[0, 0].legend(fontsize=7)
+    ax[1, 0].legend(fontsize=8)
+    for a in ax.flat:
+        a.grid(True, which="both", alpha=0.4)
+    fig.tight_layout()
+    path = os.path.join(out_dir, "geometry_sweep.png")
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+    return path
 
 def json_safe(o: Any) -> Any:
     if isinstance(o, dict):
@@ -713,6 +848,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     s = cfg["shell"]
     bl = cfg["baseline"]
 
+    # 5.1/5.3 geometry sweep first: with use_best_geometry it decides R and L for everything below
+    geometry = None
+    if cfg["geometry_sweep"]["enabled"]:
+        print("Geometry sweep at constant volume ...")
+        geometry = sweep_geometry(cfg)
+        bb = geometry["best_baseline"]
+        if cfg["geometry_sweep"].get("use_best_geometry") and bb:
+            apply_geometry(cfg, bb["R_m"], bb["L_m"])
+            geometry["applied"] = dict(R_m=bb["R_m"], L_m=bb["L_m"])
+
     res: Result = dict(load_warnings=cfg["load_warnings"], wp4=ctx.wp4,
                        SF=dict(DLL=ctx.DLL, joints=ctx.SF, buckling=ctx.SF_buckling, pressure=ctx.SF_pressure),
                        launch=dict(n_axial_g=ctx.n_axial, n_lateral_g=ctx.n_lateral))
@@ -735,8 +880,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     res["dry_mass"] = dry_mass_check(base, ctx)
     res["bounds"] = check_bounds(base, ctx)
     res["tradeoff"] = tradeoff(results, ctx)
-    print("Radius sweep ...")
-    res["sweep"] = sweep_radius(cfg) if cfg["radius_sweep"]["enabled"] else []
+    res["geometry"] = geometry
     print("Sensitivity analysis ...")
     res["sensitivity"] = sensitivity(cfg)
     res["penetration"] = penetration(base["t1_m"], base["material"], ctx)
@@ -744,7 +888,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     plots = []
     if cfg["analysis_options"].get("plots", True) and not a.no_plots:
-        plots = make_plots(results, base, res["sweep"], ctx, out_dir)
+        plots = make_plots(results, base, geometry, ctx, out_dir)
     res["plots"] = [os.path.basename(p) for p in plots]
 
     with open(os.path.join(out_dir, "report_wp5.md"), "w", encoding="utf8") as f:
@@ -763,6 +907,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for r in slim["designs"]:
         r["loads"] = {k: v for k, v in r["loads"].items() if k not in ("panels", "closing")}
     slim["baseline"] = {k: v for k, v in res["baseline"].items() if k != "history"}
+    if geometry:
+        slim["geometry"] = dict(geometry, best={f"{m} | {'5 bar' if p else 'no pressure'}": r
+                                                for (m, p), r in geometry["best"].items()})
+        write_geometry_csv(geometry, os.path.join(out_dir, "geometry_sweep.csv"))
     with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf8") as f:
         json.dump(json_safe(slim), f, indent=2)
     print_summary(res, ctx)
