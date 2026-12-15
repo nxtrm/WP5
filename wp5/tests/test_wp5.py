@@ -248,8 +248,9 @@ def test_length_for_volume_keeps_the_volume(cfg):
     V, _ = T.required_volume(c)
     assert V == pytest.approx(300.0 / 1160 * 1.10)                    # propellant / rho x (1 + ullage)
     for R in (0.2, 0.3, 0.35):
-        L = T.length_for_volume(R, V, c)
+        L = T.length_for_volume(R, V, c, True)
         assert math.pi * R**2 * L + 4 / 3 * math.pi * R**3 == pytest.approx(V)   # hemispherical caps
+        assert T.length_for_volume(R, V, c, False) == pytest.approx(V / (math.pi * R**2))  # flat: no caps
 
 
 def test_fixed_tank_volume_applies_margin_and_uses_cylinder_only(cfg):
@@ -257,7 +258,7 @@ def test_fixed_tank_volume_applies_margin_and_uses_cylinder_only(cfg):
     c["volume"].update(source="fixed", V_m3=1.07, margin_fraction=0.2, caps_hold_propellant=False)
     V, note = T.required_volume(c)
     assert V == pytest.approx(1.07 * 1.2) and "margin" in note
-    assert T.length_for_volume(0.5, V, c) == pytest.approx(V / (math.pi * 0.25))   # caps not counted
+    assert T.length_for_volume(0.5, V, c, True) == pytest.approx(V / (math.pi * 0.25))   # caps not counted
 
 
 def test_shell_too_small_for_tanks_is_flagged(cfg):
@@ -317,6 +318,19 @@ def test_geometry_sweep_uses_only_adapter_radii(cfg):
         if r["feasible"]:
             for key in ("R_m", "L_m", "t1_m"):
                 assert b[key][0] <= r[key] <= b[key][1]
+
+
+def test_unpressurised_shell_is_flat_ended(cfg):
+    c = copy.deepcopy(cfg)
+    c["shell"]["end_caps"] = "hemispherical"
+    c["volume"]["caps_hold_propellant"] = True
+    for r in T.sweep_geometry(c)["rows"]:
+        if r["pressurised"]:
+            assert r["H_m"] == pytest.approx(r["L_m"] + 2 * r["R_m"])
+        else:                                   # no caps: no extra height, mass or volume
+            assert r["H_m"] == pytest.approx(r["L_m"])
+            assert r["L_m"] == pytest.approx(T.required_volume(c)[0] / (math.pi * r["R_m"]**2))
+            assert r.get("m_caps_kg", 0.0) == 0.0
 
 
 def test_geometry_sweep_uses_the_tradeoff_materials(cfg):

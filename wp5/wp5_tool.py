@@ -389,8 +389,9 @@ def cte_mismatch_lug(mat_name: str, ctx: Context) -> float:
     return abs(ctx.mats[mat_name]["alpha"] - lug["alpha"]) * 1e6
 
 
-def validate(R: float, L: float, ctx: Context) -> list[str]:
-    """Consistency checks between the work packages."""
+def validate(R: float, L: float, ctx: Context, pressurised: bool = False) -> list[str]:
+    """Consistency checks between the work packages. The volume check uses the given pressure
+    case; the default (unpressurised, no caps) is the strictest, as used for the design shell."""
     w = []
     names = {p["name"] for p in ctx.panels()}
     for c in ctx.components():
@@ -415,10 +416,10 @@ def validate(R: float, L: float, ctx: Context) -> list[str]:
         w.append(f"tank radius {ctx.cfg['propellant_tanks']['R_m']} m does not fit in shell radius {R:.2f} m")
     # 5.1: the shell must enclose the required volume (all propellant, incl. margin / ullage)
     V_req, V_note = required_volume(ctx.cfg)
-    V_in = math.pi * R ** 2 * L + caps_volume(R, ctx.cfg)
+    V_in = math.pi * R ** 2 * L + caps_volume(R, ctx.cfg, pressurised)
     if V_in < V_req * (1 - 1e-9):
         w.append(f"shell volume {V_in:.3f} m3 < required {V_req:.3f} m3 ({V_note}): the propellant does not fit "
-                 f"-> L >= {length_for_volume(R, V_req, ctx.cfg):.2f} m at R = {R:.2f} m")
+                 f"-> L >= {length_for_volume(R, V_req, ctx.cfg, pressurised):.2f} m at R = {R:.2f} m")
     lv = ctx.cfg["launcher"]
     if 2 * R > lv["fairing_diameter_m"]:
         w.append("shell diameter larger than the fairing")
@@ -471,11 +472,22 @@ def check_bounds(r: Result, ctx: Context) -> dict[str, Result]:
 # 5.1 / 5.3 Geometry sweep at constant volume
 # ======================================================================================
 
-def caps_volume(R: float, cfg: Config) -> float:
-    """Volume inside the two end caps that also holds propellant (hemispherical caps only)."""
+def has_caps(pressurised: bool, cfg: Config) -> bool:
+    """5.2: end caps only close a pressurised shell. Unpressurised, the cylinder is open and
+    flat-ended: it stands on the adapter ring and the decks / closing panels close it."""
+    return pressurised and cfg["shell"]["end_caps"] == "hemispherical"
+
+
+def cap_height(R: float, pressurised: bool, cfg: Config) -> float:
+    """Height the two end caps add to the cylinder (one radius each for hemispheres, 0 if flat / none)."""
+    return 2 * R if has_caps(pressurised, cfg) else 0.0
+
+
+def caps_volume(R: float, cfg: Config, pressurised: bool) -> float:
+    """Volume inside the two end caps that also holds propellant (pressurised hemispherical caps only)."""
     if not cfg["volume"].get("caps_hold_propellant", True):
         return 0.0
-    return 4 / 3 * math.pi * R ** 3 if cfg["shell"]["end_caps"] == "hemispherical" else 0.0
+    return 4 / 3 * math.pi * R ** 3 if has_caps(pressurised, cfg) else 0.0
 
 
 def required_volume(cfg: Config) -> tuple[float, str]:
@@ -490,7 +502,8 @@ def required_volume(cfg: Config) -> tuple[float, str]:
                 f"tanks V_m3 = {v['V_m3']} m3 x (1 + {mf:.2f} margin)")
     if v["source"] == "current_shell":
         R, L = cfg["shell"]["R_m"], cfg["shell"]["L_m"]
-        return math.pi * R ** 2 * L + caps_volume(R, cfg), f"current shell R = {R} m, L = {L} m"
+        V = math.pi * R ** 2 * L + caps_volume(R, cfg, cfg["baseline"]["pressurised"])
+        return V, f"current shell R = {R} m, L = {L} m"
     m = v["propellant_kg"] if v.get("propellant_kg") is not None else cfg["mass_budget"]["propellant_kg"]
     V = m / v["density_kgm3"] * (1 + v["ullage_fraction"])
     return V, (f"propellant {m:.1f} kg / {v['density_kgm3']:.0f} kg/m3 x "
@@ -503,9 +516,9 @@ def adapter_radii(cfg: Config) -> list[float]:
     return [d / 2 for d in cfg["launcher"]["adapter_diameters_m"]]
 
 
-def length_for_volume(R: float, V: float, cfg: Config) -> float:
+def length_for_volume(R: float, V: float, cfg: Config, pressurised: bool) -> float:
     """Cylindrical length L so that pi R^2 L + cap volume = V (<= 0: the caps alone are too big)."""
-    return (V - caps_volume(R, cfg)) / (math.pi * R ** 2)
+    return (V - caps_volume(R, cfg, pressurised)) / (math.pi * R ** 2)
 
 
 def _geometry_cfg(cfg: Config, R: float, L: float) -> Config:
@@ -521,8 +534,9 @@ def _geometry_cfg(cfg: Config, R: float, L: float) -> Config:
 
 def sweep_geometry(cfg: Config) -> Result:
     """Every launch adapter radius (adapter_radii) with L from the required volume, for every
-    shell.materials entry (the trade-off candidates) and pressure case listed. Each geometry runs the full mass loop (shell + buckling +
-    brackets + panels). A geometry is feasible when it converges with all margins >= 0, R, L and
+    shell.materials entry (the trade-off candidates) and pressure case listed. Only a pressurised
+    shell has end caps, so L, H and the cap volume depend on the pressure case. Each geometry runs
+    the full mass loop (shell + buckling + brackets + panels). A geometry is feasible when it converges with all margins >= 0, R, L and
     t1 lie inside 'bounds' (size_shell only searches t1 inside them) and it passes the geometric
     checks; the best one per case has the lowest 'objective'."""
     gs, b = cfg["geometry_sweep"], cfg["bounds"]
@@ -533,39 +547,37 @@ def sweep_geometry(cfg: Config) -> Result:
     lv = cfg["launcher"]
     rows = []
     for R in adapter_radii(cfg):
-        L = length_for_volume(R, V, cfg)
-        H = L + (2 * R if cfg["shell"]["end_caps"] == "hemispherical" else 0.0)
-        geo = dict(R_m=R, L_m=L, H_m=H, L_over_D=L / (2 * R))
-        if L <= 0:
+        for p in press:                       # caps (height, volume) exist only when pressurised
+            L = length_for_volume(R, V, cfg, p)
+            H = L + cap_height(R, p, cfg)
+            geo = dict(R_m=R, L_m=L, H_m=H, L_over_D=L / (2 * R))
+            if L <= 0:
+                rows += [geo | dict(material=m, pressurised=p, feasible=False, converged=False,
+                                    problems=["end caps alone are larger than the required volume"]) for m in mats]
+                continue
+            c2 = _geometry_cfg(cfg, R, L)
+            ctx = Context(c2)
+            checks = [x for x in validate(R, L, ctx, p) if "trade-off score" not in x]
+            problems = [x for x in checks if "fairing" not in x]          # fairing checked below
+            for key, val in (("R_m", R), ("L_m", L)):
+                if not b[key][0] <= val <= b[key][1]:
+                    problems.append(f"{key} = {val:.3f} outside bounds {b[key]}")
+            if 2 * R > lv["fairing_diameter_m"]:
+                problems.append("diameter larger than the fairing")
+            if H > lv["fairing_height_m"]:
+                problems.append(f"total height {H:.2f} m larger than the fairing")
+            if con.get("H_min_m") is not None and H < con["H_min_m"]:
+                problems.append(f"total height {H:.2f} m < H_min {con['H_min_m']} m")
+            if con.get("H_max_m") is not None and H > con["H_max_m"]:
+                problems.append(f"total height {H:.2f} m > H_max {con['H_max_m']} m")
+            if con.get("L_over_D_min") is not None and L / (2 * R) < con["L_over_D_min"]:
+                problems.append(f"L/D = {L/(2*R):.2f} < {con['L_over_D_min']}")
+            if con.get("L_over_D_max") is not None and L / (2 * R) > con["L_over_D_max"]:
+                problems.append(f"L/D = {L/(2*R):.2f} > {con['L_over_D_max']}")
             for m in mats:
-                for p in press:
-                    rows.append(geo | dict(material=m, pressurised=p, feasible=False, converged=False,
-                                           problems=["end caps alone are larger than the required volume"]))
-            continue
-        c2 = _geometry_cfg(cfg, R, L)
-        ctx = Context(c2)
-        checks = [x for x in validate(R, L, ctx) if "trade-off score" not in x]
-        problems = [x for x in checks if "fairing" not in x]              # fairing checked below
-        for key, val in (("R_m", R), ("L_m", L)):
-            if not b[key][0] <= val <= b[key][1]:
-                problems.append(f"{key} = {val:.3f} outside bounds {b[key]}")
-        if 2 * R > lv["fairing_diameter_m"]:
-            problems.append("diameter larger than the fairing")
-        if H > lv["fairing_height_m"]:
-            problems.append(f"total height {H:.2f} m larger than the fairing")
-        if con.get("H_min_m") is not None and H < con["H_min_m"]:
-            problems.append(f"total height {H:.2f} m < H_min {con['H_min_m']} m")
-        if con.get("H_max_m") is not None and H > con["H_max_m"]:
-            problems.append(f"total height {H:.2f} m > H_max {con['H_max_m']} m")
-        if con.get("L_over_D_min") is not None and L / (2 * R) < con["L_over_D_min"]:
-            problems.append(f"L/D = {L/(2*R):.2f} < {con['L_over_D_min']}")
-        if con.get("L_over_D_max") is not None and L / (2 * R) > con["L_over_D_max"]:
-            problems.append(f"L/D = {L/(2*R):.2f} > {con['L_over_D_max']}")
-        for m in mats:
-            for p in press:
                 try:
                     r = converge(m, p, ctx, R, L)
-                except RuntimeError as e:                          # e.g. no bracket / thickness found
+                except RuntimeError as e:                      # e.g. no bracket / thickness found
                     rows.append(geo | dict(material=m, pressurised=p, feasible=False, converged=False,
                                            problems=problems + [str(e)]))
                     continue
@@ -808,9 +820,12 @@ def plot_geometry(geometry: Result, ctx: Context, out_dir: str, plt) -> str:
         ax[0, 1].semilogy(R, [max(r["MS_euler"], 1e-3) for r in rs], "--", color=line.get_color())
         ax[0, 1].semilogy(R, [max(r["MS_shell"], 1e-3) for r in rs], "-", color=line.get_color())
         ax[1, 1].plot(R, [r["t1_m"] * 1e3 for r in rs], "-", color=line.get_color(), label=lab)
-    geo = sorted({(r["R_m"], r["L_m"], r["H_m"]) for r in geometry["rows"] if r["L_m"] > 0})
-    ax[1, 0].plot([g[0] for g in geo], [g[1] for g in geo], "-", label="cylinder length L")
-    ax[1, 0].plot([g[0] for g in geo], [g[2] for g in geo], "--", label="total height H (with caps)")
+    for p in sorted({r["pressurised"] for r in geometry["rows"]}):    # caps (and H > L) only when pressurised
+        geo = sorted({(r["R_m"], r["L_m"], r["H_m"]) for r in geometry["rows"]
+                      if r["pressurised"] == p and r["L_m"] > 0})
+        case = "5 bar, with caps" if p else "no pressure, flat ends"
+        ax[1, 0].plot([g[0] for g in geo], [g[1] for g in geo], "-" if p else ":", label=f"L ({case})")
+        ax[1, 0].plot([g[0] for g in geo], [g[2] for g in geo], "--" if p else "-.", label=f"H ({case})")
     ax[0, 0].set(xlabel="R [m]", ylabel="structure mass [kg]",
                  title=f"Constant volume V = {geometry['V_m3']:.3f} m$^3$ (o = best, x = violates a check)")
     ax[0, 1].set(xlabel="R [m]", ylabel="margin of safety (log)", title="Buckling: Euler (dashed), shell (solid)")

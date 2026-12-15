@@ -172,7 +172,7 @@ def report_md(res: Result, ctx: Context) -> str:
                    f"(Ariane 6 User's Manual, Issue 2 Rev 0, March 2021, 5.1 and Table 5.4.1a). "
                    f"Required internal volume **V = {g['V_m3']:.3f} m3** ({g['V_note']}). For every radius the "
                    f"cylinder length follows from V = pi R^2 L" +
-                   (" + 4/3 pi R^3 (hemispherical caps)" if cfg["shell"]["end_caps"] == "hemispherical"
+                   (" + 4/3 pi R^3 (hemispherical caps, pressurised case only)" if cfg["shell"]["end_caps"] == "hemispherical"
                     and cfg["volume"].get("caps_hold_propellant", True) else "") +
                    f". Each geometry runs the full mass loop. Best = lowest `{g['objective']}` among the "
                    f"feasible ones (converged, all margins >= 0, R, L and t1 inside the bounds, geometric "
