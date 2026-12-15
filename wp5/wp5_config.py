@@ -312,6 +312,28 @@ def wp4_recheck_wall(shell_material: str, t_shell: float, mats: dict[str, Materi
 # Load + validate
 # ======================================================================================
 
+def tank_input_problems(cfg: Config) -> list[str]:
+    """Checks on the 'propellant_tanks' inputs used when volume.source = 'tanks'."""
+    pt, out = cfg["propellant_tanks"], []
+    for name, f in pt.get("fluids", {}).items():
+        for k in ("V_total_m3", "m_contents_kg", "density", "MEOP_Pa"):
+            if not isinstance(f.get(k), (int, float)) or f[k] <= 0:
+                out.append(f"propellant_tanks.fluids.{name}.{k} must be a number > 0")
+        if not 0 <= f.get("p_launch_min_Pa", -1) <= f.get("MEOP_Pa", 0):
+            out.append(f"propellant_tanks.fluids.{name}.p_launch_min_Pa must be between 0 and MEOP_Pa")
+        if not f.get("n_tanks") or any(n not in (1, 2, 3) for n in f["n_tanks"]):
+            out.append(f"propellant_tanks.fluids.{name}.n_tanks must be a list with 1, 2 and / or 3")
+        if not f.get("shapes") or any(s not in ("sphere", "cylinder") for s in f["shapes"]):
+            out.append(f"propellant_tanks.fluids.{name}.shapes must be a list with 'sphere' and / or 'cylinder'")
+    if not pt.get("fluids"):
+        out.append("propellant_tanks.fluids is empty")
+    if not pt.get("extra_mass_per_tank_kg", -1) >= 0:
+        out.append("propellant_tanks.extra_mass_per_tank_kg must be a number >= 0")
+    if any(not 0 < q < 1 for q in expand(pt["r_ratio"])):
+        out.append("propellant_tanks.r_ratio values must lie between 0 and 1 (1 = sphere, always added by 'shapes')")
+    return out
+
+
 def load_config(path: str, allow_fallback: bool = False) -> Config:
     base = os.path.dirname(os.path.abspath(path))
     with open(path) as f:
@@ -371,15 +393,20 @@ def load_config(path: str, allow_fallback: bool = False) -> Config:
     gs, vol = cfg["geometry_sweep"], cfg["volume"]
     if "materials" in gs:
         problems.append("geometry_sweep.materials is no longer used: the sweep runs every shell.materials entry")
-    if vol["source"] not in ("propellant", "fixed", "current_shell"):
-        problems.append(f"volume.source must be 'propellant', 'fixed' or 'current_shell' (got '{vol['source']}')")
+    if vol["source"] not in ("tanks", "propellant", "fixed", "current_shell"):
+        problems.append(f"volume.source must be 'tanks', 'propellant', 'fixed' or 'current_shell' (got '{vol['source']}')")
+    if vol["source"] == "tanks":
+        problems += tank_input_problems(cfg)
     if vol["source"] == "fixed" and not vol.get("V_m3"):
         problems.append("volume.source = 'fixed' needs volume.V_m3")
     mf = vol.get("margin_fraction", 0.0)
     if not isinstance(mf, (int, float)) or mf < 0:
         problems.append(f"volume.margin_fraction must be a number >= 0 (got {mf!r})")
-    if gs.get("objective", "m_struct_kg") not in ("m_struct_kg", "m_total_kg"):
-        problems.append("geometry_sweep.objective must be 'm_struct_kg' or 'm_total_kg'")
+    if gs.get("objective", "m_struct_kg") not in ("m_struct_kg", "m_struct_tanks_kg", "m_total_kg"):
+        problems.append("geometry_sweep.objective must be 'm_struct_kg', 'm_struct_tanks_kg' or 'm_total_kg'")
+    if vol["source"] == "tanks" and gs.get("objective", "m_struct_kg") == "m_struct_kg":
+        problems.append("volume.source = 'tanks' needs geometry_sweep.objective 'm_struct_tanks_kg' or 'm_total_kg': "
+                        "'m_struct_kg' leaves out the tank mass, so heavy tanks would win")
     fm = mats.get(la["fastener_material"], {})
     if fm and not (fm.get("Fty") or fm.get("Ftu")):
         problems.append(f"fastener material '{la['fastener_material']}' needs Fty (bolt tension / shear check)")
@@ -473,9 +500,42 @@ class Context:
         return n * (self.wp4["system_mass_kg"]
                     + self.wp4["n_fittings_per_unit"] * self.wp4["mass_per_fitting_kg"])
 
+    # propellant tanks: sized set (volume.source = 'tanks', see wp5_tanks.py) or the typed values
+    def tank_set(self) -> Optional[Result]:
+        """The selected tank set, or None when the tanks are not sized by WP5."""
+        return self.cfg["propellant_tanks"].get("selected") if self.cfg["volume"]["source"] == "tanks" else None
+
+    def tank_mass(self) -> float:
+        """Empty mass of all propellant tanks."""
+        t, ts = self.cfg["propellant_tanks"], self.tank_set()
+        return ts["m_tanks_kg"] if ts else t["n_tanks"] * t["mass_each_kg"]
+
+    def propellant_mass(self) -> float:
+        """Loaded propellant + pressurant: contents of the sized tanks, or mass_budget.propellant_kg."""
+        if self.cfg["volume"]["source"] == "tanks":
+            return sum(f["m_contents_kg"] + f.get("m_ullage_gas_kg", 0.0)
+                       for f in self.cfg["propellant_tanks"]["fluids"].values())
+        return self.cfg["mass_budget"]["propellant_kg"]
+
+    def tank_groups(self) -> list[tuple[str, int, float]]:
+        """(name, number of tanks, loaded mass of one tank) per fluid; one lump if not sized."""
+        ts = self.tank_set()
+        if ts:
+            gas = {f: v.get("m_ullage_gas_kg", 0.0) for f, v in self.cfg["propellant_tanks"]["fluids"].items()}
+            return [(f, o["n"], o["m_loaded_kg"] + gas[f] / o["n"]) for f, o in ts["tanks"].items()]
+        return [("all tanks", 1, self.tank_mass() + self.propellant_mass())]
+
+    def tank_attachment_mass(self, m_loaded: float, n: int) -> float:
+        """Brief 5.4 steps 2-4: mass of one of n attachments that carry a loaded tank."""
+        ta = self.cfg["tank_attachments"]
+        F_att = m_loaded * g0 * math.hypot(self.n_axial, self.n_lateral) / n                  # step 2
+        F_wp4 = self.wp4["resultant_N"]
+        ratio = F_wp4 / F_att if ta["use_brief_ratio_literally"] else F_att / F_wp4           # step 3
+        return (max(self.wp4["mass_per_fitting_kg"] * ratio, ta["min_mass_per_attachment_kg"])  # step 4
+                + ta["fixed_mass_per_attachment_kg"])
+
     def fixed_mass(self) -> float:
-        """Everything not designed in WP5 (incl. contingency)."""
-        t = self.cfg["propellant_tanks"]
-        m = (sum(c["mass_kg"] for c in self.components()) + self.cfg["mass_budget"]["propellant_kg"]
-             + t["n_tanks"] * t["mass_each_kg"] + self.solar_mass_total())
+        """Everything that is not main structure (incl. contingency); the tanks are included."""
+        m = (sum(c["mass_kg"] for c in self.components()) + self.propellant_mass()
+             + self.tank_mass() + self.solar_mass_total())
         return m * (1 + self.cfg["mass_budget"]["contingency_fraction"])

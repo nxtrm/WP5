@@ -43,13 +43,13 @@
   },
 
   "baseline": {
-    "_note": "THE design: the shell used for the mass breakdown, the L-bracket table, the WP4 wall consistency check, the bounds check, the radius sweep, and the sensitivity analysis. Set it to the trade-off winner once the trade-off is final.",
+    "_note": "THE design: the shell used for the mass breakdown, the L-bracket table, the WP4 wall consistency check, the bounds check, the radius sweep, the sensitivity analysis and the debris check. Set it to the trade-off winner once the trade-off is final.",
     "material": "Al7075-T73",
     "pressurised": false
   },
 
   "mission": {
-    "_note": "Mission WHATSAPP (Mercury, electric propulsion) - WP4 report ch. 1. mission_duration_yr is a PLACEHOLDER (not used by the tool since 5.7 was removed).",
+    "_note": "Mission WHATSAPP (Mercury, electric propulsion) - WP4 report ch. 1. mission_duration_yr is a PLACEHOLDER.",
     "name": "Mission WHATSAPP",
     "mission_duration_yr": 5.0
   },
@@ -57,9 +57,10 @@
   "mass_budget": {
     "_note": "PLACEHOLDER (WP1-WP3). Non-structural dry mass = sum of 'components'.",
     "propellant_kg": 300.0,
+    "_propellant_note": "PLACEHOLDER, only used when volume.source is not 'tanks'. With 'tanks' the loaded mass is the sum of propellant_tanks.fluids (1111.2 kg).",
     "contingency_fraction": 0.0,
     "wp2_dry_mass_kg": 602.0,
-    "_wp2_dry_note": "S/C dry mass from WP2 (WP4 report, LC2). The report compares the converged WP5 dry mass (total - propellant) with it. propellant_kg is still a PLACEHOLDER."
+    "_wp2_dry_note": "S/C dry mass from WP2 (WP4 report, LC2). The report compares the converged WP5 dry mass (total - propellant) with it."
   },
 
   "launcher": {
@@ -91,11 +92,54 @@
   },
 
   "propellant_tanks": {
-    "_note": "PLACEHOLDER (WP2 tank design). Tanks are attached to the shell with fittings scaled from WP4 (5.4).",
-    "n_tanks": 2,
-    "R_m": 0.30,
-    "L_cyl_m": 0.40,
-    "mass_each_kg": 12.5
+    "_note": "5.1: tank sizing (wp5_tanks.py), used when volume.source = 'tanks'. Volumes, masses, pressures, factors and material come from 'D03 Worksheets for tanks.xlsx' (cells given below). For every fluid the code sizes 1, 2 and 3 spheres and cylinders, packs them symmetrically INSIDE the shell and keeps the lightest shell + tanks. If the PROPS sheet changes, copy the new values here.",
+    "fluids": {
+      "Xe": {
+        "V_total_m3": 0.27300299, "m_contents_kg": 440.974285, "density": 1776.8, "MEOP_Pa": 17.2e6,
+        "p_launch_min_Pa": 7.0e6, "n_tanks": [1, 2, 3], "shapes": ["sphere", "cylinder"],
+        "_source": "PROPS (SEP) (2): V = D157 (incl. 10 % margin), mass = D149, density = D88, MEOP = D86.",
+        "_p_launch_note": "ASSUMED: 71 bar = CoolProp pressure at the minimum tank temperature 20 degC (D89) and the real mean density m / V = 1615 kg/m3, rounded down."
+      },
+      "N2H4": {
+        "V_total_m3": 0.73130279, "m_contents_kg": 667.480001, "density": 1004.0, "MEOP_Pa": 2.1e6,
+        "p_launch_min_Pa": 0.5e6, "m_ullage_gas_kg": 0.229414, "n_tanks": [1, 2, 3], "shapes": ["sphere", "cylinder"],
+        "_source": "PROPS (SEP) (2): V = D168 (incl. 10 % ullage), mass = D150, density = D101, MEOP = D105. m_ullage_gas = D176 - STRUCT N95 (helium in the ullage).",
+        "_p_launch_note": "ASSUMED pad pressure 5 bar (helium bottle isolated at launch): agree with PROPS. tanks.csv gives the pressure that is really needed (p_launch_needed_Pa)."
+      },
+      "He": {
+        "V_total_m3": 0.06594821, "m_contents_kg": 2.521711, "density": 38.237744, "MEOP_Pa": 23.27e6,
+        "p_launch_min_Pa": 21.0e6, "n_tanks": [1, 2, 3], "shapes": ["sphere", "cylinder"],
+        "_source": "PROPS (SEP) (2): V = D175, MEOP = D106; STRUCT: mass = N95 (bottle only), density = N98.",
+        "_p_launch_note": "ASSUMED: 232.7 bar at 293 K cooled to 2 degC at constant volume = 218 bar, rounded down."
+      }
+    },
+    "material": {"name": "Ti-6Al-4V", "E": 110e9, "nu": 0.34, "Ftu": 900e6, "Fty": 855e6, "density": 4430},
+    "_material_note": "STRUCT L88-L91 (SMAD Table 11-52), so the tanks stay comparable with WP2. WP4's Ti6Al4V (880 / 950 MPa) is a different source and is not used here.",
+    "safety_factors": {
+      "_note": "STRUCT L80-L84 and H17-H21. Internal pressure: j_proof (yield) and j_burst (ultimate), ECSS-E-ST-32-02C Table 4-1. Launch loads: KM KP FOSD x FOSU = 2.189 (ultimate), x FOSY = 1.926 (yield) = WP2 report Table 5.2. These are the WP2 factors, NOT the WP4 chain used for the shell and brackets.",
+      "j_proof": 1.25, "j_burst": 1.5,
+      "KM": 1.05, "KP": 1.15, "FOSD": 1.45, "FOSY": 1.1, "FOSU": 1.25,
+      "stabilising_pressure": 1.0
+    },
+    "buckling": {
+      "_note": "Launch buckling with the tanks pressurised to p_launch_min_Pa. The sheet has the inputs (STRUCT L85, L100, L107, L108) but its two result rows 114-115 are empty. Sphere: knockdown 0.14 (STRUCT L85, NASA SP-8032). Cylinder: NASA SP-8007 knockdown, as in STRUCT row 47.",
+      "enabled": true, "knockdown_sphere": 0.14
+    },
+    "t_min_gauge_m": 0.8e-3,
+    "t_step_m": 0.1e-3,
+    "_t_note": "STRUCT L86 (0.8 mm minimum machined wall, assumption) and rows 118 (rounded up to 0.1 mm).",
+    "extra_mass_per_tank_kg": 0.0,
+    "_extra_note": "Mass every tank costs besides its shell: bosses, mounting ring, valves, lines, sensors. 0 = as in the WP2 sheet, which makes a design with many tanks look too good. PLACEHOLDER: fill in a PROPS value before fixing the number of tanks.",
+    "r_ratio": {"min": 0.50, "max": 0.95, "step": 0.05},
+    "_r_ratio_note": "Cylinder radius / radius of the sphere with the same volume. 0.5 gives L_cyl / D = 4.7, 0.95 almost a sphere. The sphere (1.0) is always included through 'shapes'.",
+    "layout": {
+      "_note": "ASSUMED clearances: wall_clearance covers the shell wall, insulation and tank supports; tank_gap applies between tanks and at both shell ends.",
+      "wall_clearance_m": 0.020, "tank_gap_m": 0.020,
+      "size_shell_length": true,
+      "_size_note": "true: the shell length follows from the tank stack (shell.L_m is then only the reference for the deck heights). false: L stays shell.L_m and the lightest tank set that fits is used."
+    },
+    "n_tanks": 2, "R_m": 0.30, "L_cyl_m": 0.40, "mass_each_kg": 12.5,
+    "_fixed_note": "n_tanks ... mass_each_kg: old PLACEHOLDER tanks, only used when volume.source is not 'tanks'."
   },
 
   "shell": {
@@ -161,9 +205,9 @@
   },
 
   "volume": {
-    "_note": "Internal volume the central shell must enclose (5.1). 'propellant': V = propellant_kg / density x (1 + ullage) - the shell IS the propellant tank, as in brief 5.3. 'fixed': V_m3 directly (e.g. the space needed for separate tanks inside). 'current_shell': V of shell.R_m / L_m.",
-    "source": "fixed",
-    "_source_note": "fixed: all propellant is in separate tanks INSIDE the cylindrical shell, max combined tank volume 1.07 m3 (V_m3).",
+    "_note": "What sets the shell length (5.1). 'tanks': the sized tank layout, see propellant_tanks. 'propellant': V = propellant_kg / density x (1 + ullage) - the shell IS the propellant tank, as in brief 5.3. 'fixed': V_m3 directly (e.g. the space needed for separate tanks inside). 'current_shell': V of shell.R_m / L_m.",
+    "source": "tanks",
+    "_source_note": "tanks: the tanks are sized and packed inside the shell (propellant_tanks), the shell length follows from that layout. The volume alone is not enough: at R = 0.597 m it gives L = 1.05 m, shorter than the 1.12 m hydrazine sphere. fixed: length from V_m3 (max combined tank volume 1.07 m3) without checking that the tanks fit.",
     "propellant_kg": null,
     "_propellant_note": "null -> mass_budget.propellant_kg. PLACEHOLDER until the WP2 propellant mass is in.",
     "density_kgm3": 1160,
@@ -177,11 +221,11 @@
   },
 
   "geometry_sweep": {
-    "_note": "5.1/5.3: every launch adapter radius (launcher.adapter_diameters_m / 2), with L from the required volume, runs the full mass loop for every shell.materials entry (the same list as the trade-off) and every pressure case listed. Feasible = converged, all margins >= 0, R, L and t1 inside 'bounds' and the checks below. Best = lowest 'objective'. Results: console summary, summary.json, geometry_sweep.csv.",
+    "_note": "5.1/5.3: every launch adapter radius (launcher.adapter_diameters_m / 2), with L from the required volume, runs the full mass loop for every shell.materials entry (the same list as the trade-off) and every pressure case listed. Feasible = converged, all margins >= 0, R, L and t1 inside 'bounds' and the checks below. Best = lowest 'objective'. Results: report table, geometry_sweep.png, geometry_sweep.csv.",
     "enabled": true,
     "pressurised": [false, true],
-    "objective": "m_struct_kg",
-    "_objective_note": "'m_struct_kg' (WP5 structure) or 'm_total_kg' (whole spacecraft)",
+    "objective": "m_struct_tanks_kg",
+    "_objective_note": "'m_struct_tanks_kg' (WP5 structure + propellant tanks), 'm_struct_kg' (structure only, not allowed with sized tanks) or 'm_total_kg' (whole spacecraft)",
     "constraints": {
       "H_min_m": null,
       "H_max_m": null,
@@ -245,6 +289,7 @@
   "tank_attachments": {
     "_note": "5.4 steps 1-5, all LIMIT loads (WP4 resultant must also be a limit load - confirm with WP4). The brief's step 3 ratio (F_WP4 / F_att) makes a bigger load give a lighter part; the code uses F_att / F_WP4 unless use_brief_ratio_literally = true. Ask the TA.",
     "n_options": [4, 6, 8, 12],
+    "_n_options_note": "Attachments PER TANK when the tanks are sized (volume.source = 'tanks'), else for all tanks together.",
     "use_brief_ratio_literally": false,
     "min_mass_per_attachment_kg": 0.005,
     "fixed_mass_per_attachment_kg": 0.012,
@@ -274,6 +319,21 @@
     }
   },
 
+  "debris": {
+    "_note": "5.7. PLACEHOLDER particles: pick sizes relevant for YOUR orbit. rho in g/cm3, v in km/s (units of the brief's equation).",
+    "K": 0.7,
+    "_K_note": "t = K m^0.352 v^0.875 rho^0.167 (m in g, v in km/s, rho in g/cm3 -> t in cm). K depends on the TARGET material: VERIFY against the reader. K_by_material overrides K for the baseline wall material.",
+    "K_by_material": {},
+    "particles": [
+      {"name": "OD 1 mm Al sphere",   "d_m": 1.0e-3, "rho_gcm3": 2.70, "v_kms": 8.0},
+      {"name": "OD 0.1 mm Al sphere", "d_m": 1.0e-4, "rho_gcm3": 2.70, "v_kms": 8.0},
+      {"name": "MM 0.1 mm stony",     "d_m": 1.0e-4, "rho_gcm3": 1.00, "v_kms": 17.0}
+    ],
+    "flux_csv": "data/debris_flux.csv",
+    "_flux_note": "Export from NASA ORDEM 3.2 or ESA MASTER: columns diameter_m, flux_per_m2_per_yr (CUMULATIVE, particles >= diameter). The tool interpolates it (log-log) at each particle's critical diameter to get the probability of a penetrating impact.",
+    "exposed_area_m2": null
+  },
+
   "sensitivity": {
     "_note": "+-delta on parameters that cannot be justified from literature (brief 2.1 / 5.6), for the baseline design. Dotted paths into this file.",
     "delta_fraction": 0.20,
@@ -284,11 +344,17 @@
       "l_attachments.leg_length_m",
       "l_attachments.radial_peak_factor",
       "shell.t_min_gauge_m",
-      "tank_attachments.fixed_mass_per_attachment_kg"
+      "tank_attachments.fixed_mass_per_attachment_kg",
+      "propellant_tanks.safety_factors.j_burst",
+      "propellant_tanks.t_min_gauge_m",
+      "propellant_tanks.fluids.N2H4.p_launch_min_Pa",
+      "propellant_tanks.layout.wall_clearance_m",
+      "propellant_tanks.layout.tank_gap_m"
     ]
   },
 
   "analysis_options": {
+    "plots": true,
     "output_dir": "results"
   }
 }

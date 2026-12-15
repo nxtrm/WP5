@@ -1,6 +1,8 @@
 """
 AE2111-I WP5 - main structural shell (same structure as wp4/wp4_tool.py)
 
+  5.1   propellant tanks sized (1-3 spheres / cylinders per fluid) and packed inside
+        the shell, so that they set its length (wp5_tanks.py)
   5.2   shell thickness t1 from the 5 bar internal pressure + end caps
   5.3   Euler column buckling (eq. 4.1) and shell buckling (eq. 4.2-4.4),
         with and without pressure; effect of pressure; geometry sweep at constant volume
@@ -17,7 +19,8 @@ and re-checked on the WP5 shell. See wp5_config.py.
 
 Run:  python wp5_tool.py [wp5_design.json] [--out DIR] [--allow-fallback]
 Outputs: a console summary, and in analysis_options.output_dir summary.json
-(every result), materials.csv and geometry_sweep.csv. 'baseline' in the JSON
+(every result), materials.csv, geometry_sweep.csv, tanks.csv (every sized tank)
+and tank_options.csv (best design per tank option). 'baseline' in the JSON
 selects THE design used for every single-design result (breakdown, brackets,
 WP4 re-check, bounds, sensitivity).
 """
@@ -35,6 +38,7 @@ from typing import Any, Optional, Sequence
 
 import numpy as np
 
+import wp5_tanks as wt
 from wp5_config import (Config, Context, Material, Result, expand, g0, get_path,
                         load_config, set_path, wp4_recheck_wall)
 
@@ -148,19 +152,20 @@ def panel_masses(R: float, ctx: Context) -> tuple[dict[str, float], dict[str, fl
 
 
 def tank_attachments(ctx: Context) -> tuple[Result, list[Result]]:
-    """Brief 5.4 steps 1-5 (limit loads on both sides of the ratio)."""
+    """Brief 5.4 steps 1-5 (limit loads on both sides of the ratio). n = attachments PER TANK when
+    the tanks are sized (wp5_tanks), else for all tanks together. Force and mass each = heaviest tank."""
     ta = ctx.cfg["tank_attachments"]
-    t = ctx.cfg["propellant_tanks"]
+    groups = ctx.tank_groups()
+    n_tanks = sum(k for _, k, _ in groups)
+    m_max = max(m for _, _, m in groups)
     F_wp4 = ctx.wp4["resultant_N"]                                          # step 1
-    m_tank = t["n_tanks"] * t["mass_each_kg"] + ctx.cfg["mass_budget"]["propellant_kg"]
-    F_total = m_tank * g0 * math.hypot(ctx.n_axial, ctx.n_lateral)
     rows = []
     for n in ta["n_options"]:
-        F_att = F_total / n                                                 # step 2
+        F_att = m_max * g0 * math.hypot(ctx.n_axial, ctx.n_lateral) / n     # step 2
         ratio = F_wp4 / F_att if ta["use_brief_ratio_literally"] else F_att / F_wp4   # step 3
-        m_one = max(ctx.wp4["mass_per_fitting_kg"] * ratio, ta["min_mass_per_attachment_kg"])  # step 4
-        m_one += ta["fixed_mass_per_attachment_kg"]
-        rows.append(dict(n=n, F_att_N=F_att, ratio=ratio, m_one_kg=m_one, m_all_kg=n * m_one))  # step 5
+        m_all = sum(k * n * ctx.tank_attachment_mass(m, n) for _, k, m in groups)     # steps 4-5
+        rows.append(dict(n=n, n_total=n * n_tanks, F_att_N=F_att, ratio=ratio,
+                         m_one_kg=ctx.tank_attachment_mass(m_max, n), m_all_kg=m_all))
     best = min(rows, key=lambda r: (r["m_all_kg"], r["n"]))
     return best, rows
 
@@ -317,8 +322,7 @@ def shell_loads(R: float, L: float, t_wall: float, wall: Material, ctx: Context)
         panel_rows.append(dict(name=p["name"], mass_kg=m_p, n_att=n, F_att_N=F, bracket=br))
 
     # tanks and solar arrays/RTG load the shell directly (assumed at mid-length)
-    t = ctx.cfg["propellant_tanks"]
-    m_direct = t["n_tanks"] * t["mass_each_kg"] + ctx.cfg["mass_budget"]["propellant_kg"] + ctx.solar_mass_total()
+    m_direct = ctx.tank_mass() + ctx.propellant_mass() + ctx.solar_mass_total()
     Bx += nl * m_direct
     By += nl * m_direct
     Bz += na * m_direct
@@ -352,6 +356,7 @@ def converge(mat_name: str, pressurised: bool, ctx: Context,
     tank_best, _ = tank_attachments(ctx)
     history: list[Result] = []
     sl: Optional[Result] = None
+    t_loads = None                                            # shell thickness 'sl' was sized for
     m_shell = m_caps = 0.0
     converged = False
     for it in range(1, cv["max_iterations"] + 1):
@@ -364,7 +369,8 @@ def converge(mat_name: str, pressurised: bool, ctx: Context,
         t1, buck, driver = size_shell(R, L, F_comp, M_bend, pressurised, m, ctx)
         m_shell = 2 * math.pi * R * L * t1 * m["density"]
         m_caps, t_cap = end_caps(R, m, ctx) if pressurised else (0.0, 0.0)
-        sl = shell_loads(R, L, t1, m, ctx)
+        if t1 != t_loads:                                     # brackets only change with the wall
+            sl, t_loads = shell_loads(R, L, t1, m, ctx), t1
         m_new = (m_shell + m_caps + sl["m_trans_kg"] + sl["m_closing_kg"]
                  + sl["m_brackets_kg"] + tank_best["m_all_kg"])
         history.append(dict(it=it, m_total_kg=m_total, t1_m=t1, m_struct_kg=m_new))
@@ -378,7 +384,8 @@ def converge(mat_name: str, pressurised: bool, ctx: Context,
                 masses_kg=dict(shell=m_shell, caps=m_caps, transverse_panels=sl["m_trans_kg"],
                                closing_panels=sl["m_closing_kg"], L_brackets_and_bolts=sl["m_brackets_kg"],
                                tank_attachments=tank_best["m_all_kg"]),
-                n_tank_att=tank_best["n"], m_struct_kg=m_struct, m_total_kg=m_fixed + m_struct,
+                n_tank_att=tank_best["n_total"], m_struct_kg=m_struct, m_tanks_kg=ctx.tank_mass(),
+                m_struct_tanks_kg=m_struct + ctx.tank_mass(), m_total_kg=m_fixed + m_struct,
                 cte_mismatch_lug=cte_mismatch_lug(mat_name, ctx), loads=sl, history=history)
 
 
@@ -411,13 +418,19 @@ def validate(R: float, L: float, ctx: Context, pressurised: bool = False) -> lis
             if spec["kind"] == "qualitative" and c not in qual.get(name, {}):
                 w.append(f"trade-off score missing: '{name}' has no '{c}' score in WP4 qualitative_scores or "
                          f"WP5 material_scores (its trade-off total becomes nan)")
+    ts, source = ctx.tank_set(), ctx.cfg["volume"]["source"]
+    if source == "tanks":
+        # 5.1: the sized tanks must fit inside the shell as solid bodies, not only by volume
+        if ts and (not math.isclose(ts["R_m"], R) or ts["L_m"] > L + 1e-9):
+            w.append(f"the tank set ({ts['label']}) needs R = {ts['R_m']:.3f} m, L >= {ts['L_m']:.2f} m "
+                     f"and does not fit in the shell R = {R:.3f} m, L = {L:.2f} m")
     # separate tanks inside the shell must fit; not when the shell itself is the tank (volume.source)
-    if ctx.cfg["volume"]["source"] != "propellant" and ctx.cfg["propellant_tanks"]["R_m"] >= R:
+    elif source != "propellant" and ctx.cfg["propellant_tanks"]["R_m"] >= R:
         w.append(f"tank radius {ctx.cfg['propellant_tanks']['R_m']} m does not fit in shell radius {R:.2f} m")
     # 5.1: the shell must enclose the required volume (all propellant, incl. margin / ullage)
     V_req, V_note = required_volume(ctx.cfg)
     V_in = math.pi * R ** 2 * L + caps_volume(R, ctx.cfg, pressurised)
-    if V_in < V_req * (1 - 1e-9):
+    if source != "tanks" and V_in < V_req * (1 - 1e-9):
         w.append(f"shell volume {V_in:.3f} m3 < required {V_req:.3f} m3 ({V_note}): the propellant does not fit "
                  f"-> L >= {length_for_volume(R, V_req, ctx.cfg, pressurised):.2f} m at R = {R:.2f} m")
     lv = ctx.cfg["launcher"]
@@ -458,7 +471,7 @@ def dry_mass_check(r: Result, ctx: Context) -> Optional[Result]:
     ref = ctx.cfg["mass_budget"].get("wp2_dry_mass_kg")
     if not ref:
         return None
-    dry = r["m_total_kg"] - ctx.cfg["mass_budget"]["propellant_kg"]
+    dry = r["m_total_kg"] - ctx.propellant_mass()
     return dict(wp5_dry_kg=dry, wp2_dry_kg=ref, diff_pct=(dry / ref - 1) * 100)
 
 
@@ -492,10 +505,16 @@ def caps_volume(R: float, cfg: Config, pressurised: bool) -> float:
 
 def required_volume(cfg: Config) -> tuple[float, str]:
     """Internal volume the central shell has to enclose [m^3] and where it comes from.
+      source 'tanks'         : V = sum of the tank volumes (information only: the shell length
+                               follows from the real tank layout, see wp5_tanks.py)
       source 'propellant'    : V = m_prop / rho x (1 + ullage)        (shell = propellant tank)
       source 'fixed'         : V = V_m3 x (1 + margin_fraction)        (tanks inside the shell)
       source 'current_shell' : V of the shell R_m, L_m in wp5_design.json"""
     v = cfg["volume"]
+    if v["source"] == "tanks":
+        fl = cfg["propellant_tanks"]["fluids"]
+        return (sum(f["V_total_m3"] for f in fl.values()),
+                "tanks: " + " + ".join(f"{n} {f['V_total_m3']:.4f}" for n, f in fl.items()) + " m3")
     if v["source"] == "fixed":
         mf = v.get("margin_fraction") or 0.0
         return (float(v["V_m3"]) * (1 + mf),
@@ -521,9 +540,12 @@ def length_for_volume(R: float, V: float, cfg: Config, pressurised: bool) -> flo
     return (V - caps_volume(R, cfg, pressurised)) / (math.pi * R ** 2)
 
 
-def _geometry_cfg(cfg: Config, R: float, L: float) -> Config:
-    """Copy of cfg with the shell set to (R, L); panel heights scaled with L if configured."""
+def _geometry_cfg(cfg: Config, R: float, L: float, tank_set: Optional[Result] = None) -> Config:
+    """Copy of cfg with the shell set to (R, L) and, if given, the tank set selected; panel heights
+    scaled with L if configured."""
     c2 = copy.deepcopy(cfg)
+    if tank_set:
+        c2["propellant_tanks"]["selected"] = copy.deepcopy(tank_set)
     L0 = cfg["shell"]["L_m"]
     if cfg["geometry_sweep"].get("scale_panels_with_L", True) and L > 0 and L0 > 0:
         for p in c2["transverse_panels"]["list"]:
@@ -532,65 +554,93 @@ def _geometry_cfg(cfg: Config, R: float, L: float) -> Config:
     return c2
 
 
+def geometry_candidates(cfg: Config, R: float, pressurised: bool,
+                        layouts: Optional[list[Result]] = None) -> list[tuple[float, Optional[Result]]]:
+    """(L, tank set) options at radius R. Volume-based sources give one length. With source 'tanks'
+    there is one option per tank set on the Pareto front: L = height of the tank stack."""
+    if cfg["volume"]["source"] != "tanks":
+        return [(length_for_volume(R, required_volume(cfg)[0], cfg, pressurised), None)]
+    if layouts is None:
+        layouts = wt.tank_layouts(Context(cfg), R)
+    L_lo = cfg["bounds"]["L_m"][0]
+    return [(max(ts["L_m"], L_lo), ts) for ts in layouts]
+
+
+def geometry_rows(cfg: Config, R: float, p: bool, mats: Sequence[str],
+                  candidates: list[tuple[float, Optional[Result]]]) -> list[Result]:
+    """Full mass loop for one radius and pressure case: per material the best candidate (feasible
+    first, then lowest objective)."""
+    b, con, lv = cfg["bounds"], cfg["geometry_sweep"].get("constraints", {}), cfg["launcher"]
+    obj = cfg["geometry_sweep"].get("objective", "m_struct_kg")
+    if not candidates:
+        return [dict(R_m=R, L_m=0.0, H_m=0.0, L_over_D=0.0, material=m, pressurised=p, feasible=False,
+                     converged=False, problems=["no tank set fits inside this shell radius"]) for m in mats]
+    found: dict[str, list[Result]] = {m: [] for m in mats}
+    for L, ts in candidates:
+        H = L + cap_height(R, p, cfg)
+        geo = dict(R_m=R, L_m=L, H_m=H, L_over_D=L / (2 * R), tanks=ts["label"] if ts else None, tank_set=ts)
+        if L <= 0:
+            for m in mats:
+                found[m].append(geo | dict(material=m, pressurised=p, feasible=False, converged=False,
+                                           problems=["end caps alone are larger than the required volume"]))
+            continue
+        ctx = Context(_geometry_cfg(cfg, R, L, ts))
+        checks = [x for x in validate(R, L, ctx, p) if "trade-off score" not in x]
+        problems = [x for x in checks if "fairing" not in x]              # fairing checked below
+        for key, val in (("R_m", R), ("L_m", L)):
+            if not b[key][0] <= val <= b[key][1]:
+                problems.append(f"{key} = {val:.3f} outside bounds {b[key]}")
+        if 2 * R > lv["fairing_diameter_m"]:
+            problems.append("diameter larger than the fairing")
+        if H > lv["fairing_height_m"]:
+            problems.append(f"total height {H:.2f} m larger than the fairing")
+        if con.get("H_min_m") is not None and H < con["H_min_m"]:
+            problems.append(f"total height {H:.2f} m < H_min {con['H_min_m']} m")
+        if con.get("H_max_m") is not None and H > con["H_max_m"]:
+            problems.append(f"total height {H:.2f} m > H_max {con['H_max_m']} m")
+        if con.get("L_over_D_min") is not None and L / (2 * R) < con["L_over_D_min"]:
+            problems.append(f"L/D = {L/(2*R):.2f} < {con['L_over_D_min']}")
+        if con.get("L_over_D_max") is not None and L / (2 * R) > con["L_over_D_max"]:
+            problems.append(f"L/D = {L/(2*R):.2f} > {con['L_over_D_max']}")
+        for m in mats:
+            try:
+                r = converge(m, p, ctx, R, L)
+            except RuntimeError as e:                          # e.g. no bracket / thickness found
+                found[m].append(geo | dict(material=m, pressurised=p, feasible=False, converged=False,
+                                           problems=problems + [str(e)]))
+                continue
+            bk = r["buckling"]
+            ms_min = min(bk["MS_euler"], bk["MS_shell"], bk.get("MS_pressure", math.inf))
+            found[m].append(geo | dict(
+                material=m, pressurised=p, t1_m=r["t1_m"], driver=r["driver"],
+                sig_Pa=bk["sig"], sig_cr_euler_Pa=bk["sig_cr_euler"], sig_cr_shell_Pa=bk["sig_cr_shell"],
+                MS_euler=bk["MS_euler"], MS_shell=bk["MS_shell"], MS_pressure=bk.get("MS_pressure", math.inf),
+                m_shell_kg=r["masses_kg"]["shell"], m_caps_kg=r["masses_kg"]["caps"],
+                m_struct_kg=r["m_struct_kg"], m_tanks_kg=r["m_tanks_kg"],
+                m_struct_tanks_kg=r["m_struct_tanks_kg"], m_total_kg=r["m_total_kg"], converged=r["converged"],
+                feasible=r["converged"] and ms_min >= -1e-9 and not problems,   # tol: t = t_pressure gives MS = 0 +- round-off
+                problems=problems))
+    return [min(found[m], key=lambda r: (not r["feasible"], r.get(obj, math.inf))) for m in mats]
+
+
 def sweep_geometry(cfg: Config) -> Result:
-    """Every launch adapter radius (adapter_radii) with L from the required volume, for every
-    shell.materials entry (the trade-off candidates) and pressure case listed. Only a pressurised
-    shell has end caps, so L, H and the cap volume depend on the pressure case. Each geometry runs
-    the full mass loop (shell + buckling + brackets + panels). A geometry is feasible when it converges with all margins >= 0, R, L and
-    t1 lie inside 'bounds' (size_shell only searches t1 inside them) and it passes the geometric
-    checks; the best one per case has the lowest 'objective'."""
-    gs, b = cfg["geometry_sweep"], cfg["bounds"]
+    """Every launch adapter radius (adapter_radii) for every shell.materials entry (the trade-off
+    candidates) and pressure case listed. The length comes from the required volume or, with
+    volume.source = 'tanks', from the tank layouts that fit inside that radius (wp5_tanks): then
+    the number, shape and size of the tanks are optimised together with the shell. Only a pressurised
+    shell has end caps, so H (and L for the volume sources) depends on the pressure case. Each geometry
+    runs the full mass loop. It is feasible when it converges with all margins >= 0, R, L and t1 lie
+    inside 'bounds' (size_shell only searches t1 inside them) and it passes the geometric checks;
+    the best one per case has the lowest 'objective'."""
+    gs = cfg["geometry_sweep"]
     V, V_note = required_volume(cfg)
     mats = cfg["shell"]["materials"]                          # same candidates as the trade-off
     press = gs.get("pressurised") or [cfg["baseline"]["pressurised"]]
-    con = gs.get("constraints", {})
-    lv = cfg["launcher"]
     rows = []
     for R in adapter_radii(cfg):
+        layouts = wt.tank_layouts(Context(cfg), R) if cfg["volume"]["source"] == "tanks" else None
         for p in press:                       # caps (height, volume) exist only when pressurised
-            L = length_for_volume(R, V, cfg, p)
-            H = L + cap_height(R, p, cfg)
-            geo = dict(R_m=R, L_m=L, H_m=H, L_over_D=L / (2 * R))
-            if L <= 0:
-                rows += [geo | dict(material=m, pressurised=p, feasible=False, converged=False,
-                                    problems=["end caps alone are larger than the required volume"]) for m in mats]
-                continue
-            c2 = _geometry_cfg(cfg, R, L)
-            ctx = Context(c2)
-            checks = [x for x in validate(R, L, ctx, p) if "trade-off score" not in x]
-            problems = [x for x in checks if "fairing" not in x]          # fairing checked below
-            for key, val in (("R_m", R), ("L_m", L)):
-                if not b[key][0] <= val <= b[key][1]:
-                    problems.append(f"{key} = {val:.3f} outside bounds {b[key]}")
-            if 2 * R > lv["fairing_diameter_m"]:
-                problems.append("diameter larger than the fairing")
-            if H > lv["fairing_height_m"]:
-                problems.append(f"total height {H:.2f} m larger than the fairing")
-            if con.get("H_min_m") is not None and H < con["H_min_m"]:
-                problems.append(f"total height {H:.2f} m < H_min {con['H_min_m']} m")
-            if con.get("H_max_m") is not None and H > con["H_max_m"]:
-                problems.append(f"total height {H:.2f} m > H_max {con['H_max_m']} m")
-            if con.get("L_over_D_min") is not None and L / (2 * R) < con["L_over_D_min"]:
-                problems.append(f"L/D = {L/(2*R):.2f} < {con['L_over_D_min']}")
-            if con.get("L_over_D_max") is not None and L / (2 * R) > con["L_over_D_max"]:
-                problems.append(f"L/D = {L/(2*R):.2f} > {con['L_over_D_max']}")
-            for m in mats:
-                try:
-                    r = converge(m, p, ctx, R, L)
-                except RuntimeError as e:                      # e.g. no bracket / thickness found
-                    rows.append(geo | dict(material=m, pressurised=p, feasible=False, converged=False,
-                                           problems=problems + [str(e)]))
-                    continue
-                bk = r["buckling"]
-                ms_min = min(bk["MS_euler"], bk["MS_shell"], bk.get("MS_pressure", math.inf))
-                rows.append(geo | dict(
-                    material=m, pressurised=p, t1_m=r["t1_m"], driver=r["driver"],
-                    sig_Pa=bk["sig"], sig_cr_euler_Pa=bk["sig_cr_euler"], sig_cr_shell_Pa=bk["sig_cr_shell"],
-                    MS_euler=bk["MS_euler"], MS_shell=bk["MS_shell"], MS_pressure=bk.get("MS_pressure", math.inf),
-                    m_shell_kg=r["masses_kg"]["shell"], m_caps_kg=r["masses_kg"]["caps"],
-                    m_struct_kg=r["m_struct_kg"], m_total_kg=r["m_total_kg"], converged=r["converged"],
-                    feasible=r["converged"] and ms_min >= -1e-9 and not problems,   # tol: t = t_pressure gives MS = 0 +- round-off
-                    problems=problems))
+            rows += geometry_rows(cfg, R, p, mats, geometry_candidates(cfg, R, p, layouts))
     obj = gs.get("objective", "m_struct_kg")
     best = {}
     for m in mats:
@@ -603,9 +653,63 @@ def sweep_geometry(cfg: Config) -> Result:
                 best_baseline=best.get((bl["material"], bl["pressurised"])))
 
 
+# ======================================================================================
+# 5.1 Propellant tanks inside the shell (sizing and packing in wp5_tanks.py)
+# ======================================================================================
+
+def design_with_tanks(cfg: Config) -> Result:
+    """Tank set and length for the design radius shell.R_m, baseline material and pressure case.
+    layout.size_shell_length = true: L follows from the tanks (lightest shell + tanks). false: L stays
+    shell.L_m and the lightest tank set that fits inside it is used."""
+    s, bl = cfg["shell"], cfg["baseline"]
+    R = s["R_m"]
+    cand = geometry_candidates(cfg, R, bl["pressurised"])
+    if not cfg["propellant_tanks"]["layout"]["size_shell_length"]:
+        cand = [(s["L_m"], ts) for L, ts in cand if L <= s["L_m"] + 1e-9]
+    row = geometry_rows(cfg, R, bl["pressurised"], [bl["material"]], cand)[0]
+    if not row.get("tank_set"):
+        sys.exit(f"No tank set fits inside the shell R = {R} m, L = {s['L_m']} m: choose another adapter radius, "
+                 f"a longer shell, or set propellant_tanks.layout.size_shell_length = true")
+    return row
+
+
+def compare_tank_options(cfg: Config) -> list[Result]:
+    """For the design radius and baseline case: the lightest complete design that uses each
+    fluid x number of tanks x shape (the other fluids stay free). None = does not fit."""
+    ctx, bl, R = Context(cfg), cfg["baseline"], cfg["shell"]["R_m"]
+    options = wt.tank_options(ctx)
+    tiers = wt.tier_entries(options, R, ctx)
+    rows = []
+    for f, opts in options.items():
+        for n, shape in dict.fromkeys((o["n"], o["shape"]) for o in opts):
+            alone = min((o for o in opts if (o["n"], o["shape"]) == (n, shape)), key=lambda o: o["m_all_kg"])
+            sets = wt.layouts_from_tiers(tiers, R, ctx, keep=(f, n, shape))
+            row = geometry_rows(cfg, R, bl["pressurised"], [bl["material"]],
+                                geometry_candidates(cfg, R, bl["pressurised"], sets))[0] if sets else None
+            rows.append(dict(fluid=f, n=n, shape=shape, lightest=alone, design=row))
+    return rows
+
+
+def write_tanks_csv(cfg: Config, path: str) -> None:
+    """Every sized tank option (one row per fluid x n_tanks x r_ratio)."""
+    cols = ["fluid", "n", "shape", "r_ratio", "V_m3", "r_in_m", "L_cyl_m", "t_dome_m", "t_cyl_m", "r_out_m",
+            "H_out_m", "m_tank_kg", "m_all_kg", "m_loaded_kg", "driver", "MS_min", "p_launch_needed_Pa"]
+    with open(path, "w", newline="") as fh:
+        wr = csv.writer(fh)
+        ms = None
+        for opts in wt.tank_options(Context(cfg)).values():
+            for o in opts:
+                if ms is None:
+                    ms = list(o["MS"])
+                    wr.writerow(cols + [f"MS {k}" for k in ms])
+                vals = [o[c] for c in cols] + [o["MS"][k] for k in ms]
+                wr.writerow([round(v, 6) if isinstance(v, float) and math.isfinite(v) else v for v in vals])
+
+
 def write_geometry_csv(geometry: Result, path: str) -> None:
     cols = ["material", "pressurised", "R_m", "L_m", "H_m", "L_over_D", "t1_m", "driver", "MS_euler",
-            "MS_shell", "MS_pressure", "m_shell_kg", "m_caps_kg", "m_struct_kg", "m_total_kg", "feasible"]
+            "MS_shell", "MS_pressure", "m_shell_kg", "m_caps_kg", "m_struct_kg", "m_tanks_kg",
+            "m_struct_tanks_kg", "m_total_kg", "feasible", "tanks"]
     with open(path, "w", newline="") as f:
         wr = csv.writer(f)
         wr.writerow(cols + ["problems"])
@@ -615,23 +719,39 @@ def write_geometry_csv(geometry: Result, path: str) -> None:
             wr.writerow(vals + ["; ".join(r["problems"])])
 
 
-def apply_geometry(cfg: Config, R: float, L: float) -> None:
-    """Make (R, L) the design geometry (panel heights scaled with L, as in the sweep)."""
-    c2 = _geometry_cfg(cfg, R, L)
+def apply_geometry(cfg: Config, R: float, L: float, tank_set: Optional[Result] = None) -> None:
+    """Make (R, L) and the tank set the design (panel heights scaled with L, as in the sweep)."""
+    c2 = _geometry_cfg(cfg, R, L, tank_set)
+    if tank_set:
+        cfg["propellant_tanks"]["selected"] = c2["propellant_tanks"]["selected"]
     cfg["shell"]["R_m"], cfg["shell"]["L_m"] = R, L
     cfg["transverse_panels"]["list"] = c2["transverse_panels"]["list"]
 
 
 def sensitivity(cfg: Config) -> list[Result]:
+    """+-delta on every listed parameter. Result = structure mass, plus the tank mass when the tanks are
+    sized by WP5. The tank set keeps its layout and is sized again; for a 'propellant_tanks.' parameter
+    the layout is chosen again too, because the parameter decides what fits."""
     s, bl = cfg["sensitivity"], cfg["baseline"]
-    base = converge(bl["material"], bl["pressurised"], Context(cfg))["m_struct_kg"]
+    sized = cfg["volume"]["source"] == "tanks"
+
+    def mass(c: Config, path: str = "") -> float:
+        if sized and path.startswith("propellant_tanks."):
+            return design_with_tanks(c).get("m_struct_tanks_kg", math.nan)
+        ctx = Context(c)
+        wt.resize_tanks(ctx)
+        return converge(bl["material"], bl["pressurised"], ctx)["m_struct_tanks_kg" if sized else "m_struct_kg"]
+
+    base = mass(cfg)
     rows = []
     for path in s["parameters"]:
         out = []
+        if path.startswith("propellant_tanks.") and not sized:
+            continue
         for f in (1 - s["delta_fraction"], 1 + s["delta_fraction"]):
             c2 = copy.deepcopy(cfg)
             set_path(c2, path, get_path(cfg, path) * f)
-            out.append(converge(bl["material"], bl["pressurised"], Context(c2))["m_struct_kg"])
+            out.append(mass(c2, path))
         rows.append(dict(parameter=path, base_kg=base, low_kg=out[0], high_kg=out[1],
                          low_pct=(out[0] / base - 1) * 100, high_pct=(out[1] / base - 1) * 100))
     return rows
@@ -662,6 +782,20 @@ def tradeoff(results: list[Result], ctx: Context) -> list[Result]:
     return rows
 
 
+def write_tank_options_csv(rows: list[Result], path: str) -> None:
+    """One row per fluid x number of tanks x shape: lightest complete design that uses it."""
+    with open(path, "w", newline="") as fh:
+        wr = csv.writer(fh)
+        wr.writerow(["fluid", "n", "shape", "lightest_tanks_kg", "fits", "best_design_m_struct_tanks_kg", "r_ratio",
+                     "shell_L_m", "tank_set"])
+        for r in rows:
+            d = r["design"]
+            fits = bool(d and d["feasible"])
+            wr.writerow([r["fluid"], r["n"], r["shape"], round(r["lightest"]["m_all_kg"], 3), fits] + (
+                [round(d["m_struct_tanks_kg"], 3), d["tank_set"]["tanks"][r["fluid"]]["r_ratio"], round(d["L_m"], 4),
+                 d["tanks"]] if fits else [""] * 4))
+
+
 # ======================================================================================
 # Output: console summary and JSON
 # ======================================================================================
@@ -679,7 +813,15 @@ def print_summary(res: Result, ctx: Context) -> None:
     for w in all_warnings(res):
         print(f"  WARNING: {w}")
     print(f"\nFixed (non-WP5) mass {res['fixed_mass_kg']:.1f} kg | sandwich {res['sandwich_kg_m2']:.3f} kg/m2 | "
-          f"tank attachments: {res['tank_best']['n']} x {res['tank_best']['m_one_kg']*1e3:.1f} g")
+          f"tank attachments: {res['tank_best']['n_total']} x max {res['tank_best']['m_one_kg']*1e3:.1f} g")
+    if res.get("tanks"):
+        ts, fit = res["tanks"]["set"], res["tanks"]["fit"]
+        print(f"\nPropellant tanks inside the shell (R = {ctx.cfg['shell']['R_m']:.3f} m, L = {ctx.cfg['shell']['L_m']:.3f} m): "
+              f"{ts['m_tanks_kg']:.2f} kg, wall clearance {fit['wall_m']*1e3:.1f} mm, {'fits' if fit['ok'] else 'DOES NOT FIT'}")
+        for f, o in ts["tanks"].items():
+            t = f"{o['t_dome_m']*1e3:.1f}" + (f" (dome) / {o['t_cyl_m']*1e3:.1f} (cyl)" if o["L_cyl_m"] else "")
+            print(f"  {f:<5} {o['n']} x {o['shape']:<9} D = {2*o['r_out_m']:.3f} m, H = {o['H_out_m']:.3f} m, t = {t} mm, "
+                  f"{o['m_tank_kg']:.2f} kg each, min MS {o['MS_min']:+.3f} ({o['driver']})")
     print(f"\n  {'material':<13}{'5bar':>5}{'t1[mm]':>8}{'driver':>15}{'MS Euler':>10}{'MS shell':>10}"
           f"{'m_str[kg]':>11}{'m_tot[kg]':>11}")
     for r in res["designs"]:
@@ -689,10 +831,12 @@ def print_summary(res: Result, ctx: Context) -> None:
               f"{b['MS_euler']:>10.1f}{b['MS_shell']:>10.3f}{r['m_struct_kg']:>11.2f}{r['m_total_kg']:>11.1f}{tag}")
     g = res.get("geometry")
     if g:
-        print(f"\nGeometry sweep at V = {g['V_m3']:.3f} m3 ({g['V_note']}):")
+        print("\nGeometry sweep around the sized tanks:" if res.get("tanks") else
+              f"\nGeometry sweep at V = {g['V_m3']:.3f} m3 ({g['V_note']}):")
         for (m, p), r in g["best"].items():
             print(f"  best {m:<13} {'5 bar' if p else 'no pres.':<8} R = {r['R_m']:.3f} m, L = {r['L_m']:.3f} m, "
-                  f"H = {r['H_m']:.3f} m, t1 = {r['t1_m']*1e3:.2f} mm ({r['driver']}), m_struct = {r['m_struct_kg']:.2f} kg")
+                  f"H = {r['H_m']:.3f} m, t1 = {r['t1_m']*1e3:.2f} mm ({r['driver']}), m_struct = {r['m_struct_kg']:.2f} kg"
+                  + (f", with tanks {r['m_struct_tanks_kg']:.2f} kg ({r['tanks']})" if res.get("tanks") else ""))
         if not g["best"]:
             print("  no feasible geometry in the range - see geometry_sweep.csv")
         if g.get("applied"):
@@ -700,7 +844,7 @@ def print_summary(res: Result, ctx: Context) -> None:
     print("\nTrade-off (weighted total, higher = better):")
     for r in res["tradeoff"]:
         print(f"  {r['material']:13s} {r['weighted_total']:.2f}")
-    print(f"\nSensitivity of baseline structure mass ({base['material']}):")
+    print(f"\nSensitivity of baseline structure {'+ tank ' if res.get('tanks') else ''}mass ({base['material']}):")
     for r in res["sensitivity"]:
         print(f"  {r['parameter']:<45}{r['low_pct']:+7.2f} %{r['high_pct']:+8.2f} %")
     if w4["fallbacks_used"]:
@@ -747,12 +891,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # 5.1/5.3 geometry sweep first: with use_best_geometry it decides R and L for everything below
     geometry = None
     if cfg["geometry_sweep"]["enabled"]:
-        print("Geometry sweep at constant volume ...")
+        print("Geometry sweep ..." + (" (tanks re-optimised for every radius)" if cfg["volume"]["source"] == "tanks" else ""))
         geometry = sweep_geometry(cfg)
         bb = geometry["best_baseline"]
         if cfg["geometry_sweep"].get("use_best_geometry") and bb:
-            apply_geometry(cfg, bb["R_m"], bb["L_m"])
+            apply_geometry(cfg, bb["R_m"], bb["L_m"], bb.get("tank_set"))
             geometry["applied"] = dict(R_m=bb["R_m"], L_m=bb["L_m"])
+
+    # 5.1 propellant tanks: choose the tank set (and L) for the design radius, then compare the options
+    tank_rows = None
+    if cfg["volume"]["source"] == "tanks":
+        if not ctx.tank_set():
+            row = design_with_tanks(cfg)
+            apply_geometry(cfg, row["R_m"], row["L_m"], row["tank_set"])
+        print("Comparing sphere / cylinder and 1-3 tanks per fluid ...")
+        tank_rows = compare_tank_options(cfg)
 
     res: Result = dict(load_warnings=cfg["load_warnings"], wp4=ctx.wp4,
                        SF=dict(DLL=ctx.DLL, joints=ctx.SF, buckling=ctx.SF_buckling, pressure=ctx.SF_pressure),
@@ -773,6 +926,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print("Re-checking the selected WP4 fitting on the WP5 baseline shell ...")
     res["wp4_recheck"] = wp4_recheck_wall(base["material"], base["t1_m"], ctx.mats)
     res["wp4_consistency"] = wp4_consistency(base, ctx, res["wp4_recheck"])
+    if tank_rows:
+        ts = ctx.tank_set()
+        fit = wt.fit_check(ts, base["t1_m"], s["L_m"], ctx)
+        res["tanks"] = dict(set=ts, options=tank_rows, fit=fit, factors=wt.launch_factors(ctx))
+        res["validation"] += wt.deck_clashes(ts, ctx)
+        if not fit["ok"]:
+            res["validation"].append("the tanks do NOT fit inside the sized shell - check propellant_tanks.layout")
+        bad = [f for f, o in ts["tanks"].items() if o["MS_min"] < -1e-9]
+        if bad:
+            res["validation"].append(f"tank margins of safety below 0: {', '.join(bad)}")
+        write_tanks_csv(cfg, os.path.join(out_dir, "tanks.csv"))
+        write_tank_options_csv(tank_rows, os.path.join(out_dir, "tank_options.csv"))
     res["dry_mass"] = dry_mass_check(base, ctx)
     res["bounds"] = check_bounds(base, ctx)
     res["tradeoff"] = tradeoff(results, ctx)
