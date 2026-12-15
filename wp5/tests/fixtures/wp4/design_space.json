@@ -49,6 +49,24 @@
    "density": 2780,
    "alpha": 2.32e-05,
    "kt_curve": 4
+  },
+  "Al2014-T6": {
+   "E": 72400000000.0,
+   "Fty": 414000000.0,
+   "Ftu": 483000000.0,
+   "F_bry": 689000000.0,
+   "density": 2800,
+   "alpha": 2.3e-05,
+   "kt_curve": 1
+  },
+  "Steel4130": {
+   "E": 205000000000.0,
+   "Fty": 517000000.0,
+   "Ftu": 655000000.0,
+   "F_bry": 889000000.0,
+   "density": 7850,
+   "alpha": 1.22e-05,
+   "kt_curve": 1
   }
  },
  "fasteners": {
@@ -203,6 +221,16 @@
     "cost": 3.8,
     "manufacturability": 4.1,
     "galvanic_corrosion": 4
+   },
+   "Al2014-T6": {
+    "cost": 3.8,
+    "manufacturability": 4.1,
+    "galvanic_corrosion": 4
+   },
+   "Steel4130": {
+    "cost": 5,
+    "manufacturability": 3.4,
+    "galvanic_corrosion": 2
    },
    "Al6061-T6": {
     "cost": 3.8,

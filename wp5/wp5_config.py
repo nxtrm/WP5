@@ -369,9 +369,8 @@ def load_config(path: str, allow_fallback: bool = False) -> Config:
     if sh["t_min_gauge_m"] > bnd["t1_m"][1]:
         problems.append(f"shell.t_min_gauge_m = {sh['t_min_gauge_m']} m is above bounds.t1_m {bnd['t1_m']}")
     gs, vol = cfg["geometry_sweep"], cfg["volume"]
-    for m in gs.get("materials") or []:
-        if m not in mats:
-            problems.append(f"geometry_sweep material '{m}' is not defined")
+    if "materials" in gs:
+        problems.append("geometry_sweep.materials is no longer used: the sweep runs every shell.materials entry")
     if vol["source"] not in ("propellant", "fixed", "current_shell"):
         problems.append(f"volume.source must be 'propellant', 'fixed' or 'current_shell' (got '{vol['source']}')")
     if vol["source"] == "fixed" and not vol.get("V_m3"):

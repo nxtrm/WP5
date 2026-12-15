@@ -319,6 +319,20 @@ def test_geometry_sweep_uses_only_adapter_radii(cfg):
                 assert b[key][0] <= r[key] <= b[key][1]
 
 
+def test_geometry_sweep_uses_the_tradeoff_materials(cfg):
+    rows = T.sweep_geometry(cfg)["rows"]
+    assert {r["material"] for r in rows} == set(cfg["shell"]["materials"])
+
+
+def test_separate_sweep_material_list_is_rejected(tmp_path):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    d["geometry_sweep"]["materials"] = ["Al7075-T73"]
+    open(p, "w").write(json.dumps(d))
+    with pytest.raises(SystemExit, match="geometry_sweep.materials"):
+        C.load_config(p)
+
+
 def test_adapter_radius_outside_bounds_is_infeasible(cfg):
     c = copy.deepcopy(cfg)
     c["launcher"]["adapter_diameters_m"] = c["launcher"]["adapter_diameters_m"] + [2.624]

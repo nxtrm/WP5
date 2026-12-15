@@ -51,7 +51,7 @@ standard launch adapter (`launcher.adapter_diameters_m` = 937, 1194 and 1666 mm,
 Manual, Issue 2 Rev 0, March 2021, section 5.1 and Table 5.4.1a), because the cylinder sits directly
 on the adapter's separation ring. `geometry_sweep` tries only those radii; the length follows from
 the volume, so every candidate holds the same volume. Each candidate runs the full mass loop (pressure, Euler + shell buckling, brackets),
-for every material and pressure case listed. The report ranks them and marks the lightest
+for every material in `shell.materials` (the same candidates as the trade-off) and every pressure case listed. The report ranks them and marks the lightest
 feasible one; `geometry_sweep.png` shows mass, buckling margins, shape and t1 against R.
 With `use_best_geometry: true` the best geometry becomes the design; with `false` it only ranks.
 The `bounds` block is enforced: the tool stops if `shell.R_m` / `L_m` are outside it or `shell.R_m` is

@@ -51,7 +51,7 @@ marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cann
    volume. `sweep_geometry()` tries every launch adapter radius
    (`adapter_radii()` = `launcher.adapter_diameters_m` / 2, Ariane 6 User's Manual 5.1 and
    Table 5.4.1a); `length_for_volume()` sets L so that pi R^2 L (+ cap volume) equals
-   that volume. Every (R, L) runs `converge()` for each listed material and pressure case.
+   that volume. Every (R, L) runs `converge()` for every `shell.materials` entry (the trade-off candidates) and each listed pressure case.
    Candidates that do not converge, have a negative margin, or break a bound or constraint
    are marked infeasible; the lightest feasible one per case is the best. With
    `use_best_geometry` the best baseline geometry becomes the design for everything below.

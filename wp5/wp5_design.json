@@ -106,8 +106,8 @@
     "p_atm_Pa": 1.01325e5,
     "t_min_gauge_m": 1.0e-3,
     "t_step_m": 5.0e-5,
-    "materials": ["Al7075-T73", "Al2219-T87", "Al2024-T3", "Al6061-T6", "AlLi2195-T8", "Ti6Al4V", "MgAZ31B-H24"],
-    "_materials_note": "Names must exist in WP4 'materials' or in 'extra_materials' below. Brief: at least two dissimilar materials.",
+    "materials": ["Al7075-T73", "Al7075-T6", "Al2014-T6", "Al2219-T87", "Al2024-T3", "Al6061-T6", "AlLi2195-T8", "Ti6Al4V", "MgAZ31B-H24", "Steel4130"],
+    "_materials_note": "Candidate shell materials: used by the material table, the trade-off AND the geometry sweep. Names must exist in WP4 'materials' or in 'extra_materials' below. Brief: at least two dissimilar materials. Rule: every WP4 / WP5 material that is a wrought alloy available as sheet or rolled plate, the product form of a thin-walled shell. Left out: Al356-T6 and AZ91C-T6 (casting alloys, no sheet), Al2024-T4_Ext (extrusion allowables; 2024 sheet is covered by Al2024-T3), Steel8630 (casting / forging steel, same allowables as Steel4130), A286 and A2-70 (fastener alloys).",
     "end_caps": "hemispherical",
     "_end_caps_note": "'hemispherical' (t = p R / 2 Fty) or 'flat' (clamped plate, t = R sqrt(3 p / 4 Fty)). Caps only for the pressurised case.",
     "compressive_load": "whole_mass",
@@ -177,10 +177,8 @@
   },
 
   "geometry_sweep": {
-    "_note": "5.1/5.3: every launch adapter radius (launcher.adapter_diameters_m / 2), with L from the required volume, runs the full mass loop for every material and pressure case listed. Feasible = converged, all margins >= 0, R, L and t1 inside 'bounds' and the checks below. Best = lowest 'objective'. Results: report table, geometry_sweep.png, geometry_sweep.csv.",
+    "_note": "5.1/5.3: every launch adapter radius (launcher.adapter_diameters_m / 2), with L from the required volume, runs the full mass loop for every shell.materials entry (the same list as the trade-off) and every pressure case listed. Feasible = converged, all margins >= 0, R, L and t1 inside 'bounds' and the checks below. Best = lowest 'objective'. Results: report table, geometry_sweep.png, geometry_sweep.csv.",
     "enabled": true,
-    "materials": ["Al7075-T73", "Al2219-T87"],
-    "_materials_note": "empty list -> baseline material only",
     "pressurised": [false, true],
     "objective": "m_struct_kg",
     "_objective_note": "'m_struct_kg' (WP5 structure) or 'm_total_kg' (whole spacecraft)",

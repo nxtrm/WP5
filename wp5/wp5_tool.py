@@ -521,13 +521,13 @@ def _geometry_cfg(cfg: Config, R: float, L: float) -> Config:
 
 def sweep_geometry(cfg: Config) -> Result:
     """Every launch adapter radius (adapter_radii) with L from the required volume, for every
-    material and pressure case listed. Each geometry runs the full mass loop (shell + buckling +
+    shell.materials entry (the trade-off candidates) and pressure case listed. Each geometry runs the full mass loop (shell + buckling +
     brackets + panels). A geometry is feasible when it converges with all margins >= 0, R, L and
     t1 lie inside 'bounds' (size_shell only searches t1 inside them) and it passes the geometric
     checks; the best one per case has the lowest 'objective'."""
     gs, b = cfg["geometry_sweep"], cfg["bounds"]
     V, V_note = required_volume(cfg)
-    mats = gs.get("materials") or [cfg["baseline"]["material"]]
+    mats = cfg["shell"]["materials"]                          # same candidates as the trade-off
     press = gs.get("pressurised") or [cfg["baseline"]["pressurised"]]
     con = gs.get("constraints", {})
     lv = cfg["launcher"]
