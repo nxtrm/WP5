@@ -1,0 +1,3 @@
+- remove useless interfacing with wp4 from config
+- once we have info for the payload positioning check the sandwich panel connections
+- Jose: add tank sizing to code
