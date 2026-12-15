@@ -48,8 +48,9 @@ marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cann
 4b. **Geometry sweep at constant volume.** `required_volume()` gives the volume the shell
    must hold (`volume` block; with `source = fixed` it is the tank volume `V_m3` times
    `1 + margin_fraction`). `validate()` warns when the design shell is smaller than that
-   volume. `sweep_geometry()` tries every radius in
-   `geometry_sweep.R_m`; `length_for_volume()` sets L so that pi R^2 L (+ cap volume) equals
+   volume. `sweep_geometry()` tries every launch adapter radius
+   (`adapter_radii()` = `launcher.adapter_diameters_m` / 2, Ariane 6 User's Manual 5.1 and
+   Table 5.4.1a); `length_for_volume()` sets L so that pi R^2 L (+ cap volume) equals
    that volume. Every (R, L) runs `converge()` for each listed material and pressure case.
    Candidates that do not converge, have a negative margin, or break a bound or constraint
    are marked infeasible; the lightest feasible one per case is the best. With

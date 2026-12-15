@@ -349,6 +349,25 @@ def load_config(path: str, allow_fallback: bool = False) -> Config:
             problems.append(f"fastener size '{s}' not in the WP4 catalogue")
     if cfg["baseline"]["material"] not in cfg["shell"]["materials"]:
         problems.append(f"baseline.material '{cfg['baseline']['material']}' must be one of shell.materials")
+    # 5.1/5.3: shell radius = a launch adapter radius; 5.6: R, L and t1 inside the bounds
+    bnd, sh = cfg["bounds"], cfg["shell"]
+    ad = cfg["launcher"].get("adapter_diameters_m")
+    if not isinstance(ad, list) or not ad or not all(isinstance(d, (int, float)) and d > 0 for d in ad):
+        problems.append("launcher.adapter_diameters_m must be a non-empty list of diameters > 0 [m]")
+    else:
+        radii = [d / 2 for d in ad]
+        if not any(math.isclose(sh["R_m"], Ra, abs_tol=1e-6) for Ra in radii):
+            problems.append(f"shell.R_m = {sh['R_m']} m must equal a launch adapter radius "
+                            f"(launcher.adapter_diameters_m / 2 = {radii} m)")
+        for Ra in radii:
+            if not bnd["R_m"][0] <= Ra <= bnd["R_m"][1]:
+                warnings.append(f"adapter radius {Ra} m is outside bounds.R_m {bnd['R_m']}: "
+                                f"the geometry sweep marks it infeasible")
+    for key in ("R_m", "L_m"):
+        if not bnd[key][0] <= sh[key] <= bnd[key][1]:
+            problems.append(f"shell.{key} = {sh[key]} m is outside bounds.{key} {bnd[key]}")
+    if sh["t_min_gauge_m"] > bnd["t1_m"][1]:
+        problems.append(f"shell.t_min_gauge_m = {sh['t_min_gauge_m']} m is above bounds.t1_m {bnd['t1_m']}")
     gs, vol = cfg["geometry_sweep"], cfg["volume"]
     for m in gs.get("materials") or []:
         if m not in mats:

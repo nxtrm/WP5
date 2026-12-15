@@ -22,6 +22,10 @@ Checked against the **final** WP4: github.com/nxtrm/WP4 (commit 7d65055) and rep
    update `wall.material` / `wall.nominal_thickness_m` in WP4 so the WP4 report and code match.
 6. **Optional:** add `"nu"` (Poisson's ratio) to the shared materials; WP5 needs it for shell
    buckling (now in `wp5_design.json -> poisson_ratio`).
+7. **Bus radius for LC3:** WP4 uses R = 0.78 m (WP4 report Table 2.5). The WP5 shell radius must now
+   equal an Ariane 6 standard adapter radius (PLA6 937 / 1194 / 1666 -> R = 0.4685 / 0.597 / 0.833 m,
+   Ariane 6 User's Manual Issue 2 Rev 0, 5.1 and Table 5.4.1a). The WP5 design uses 0.833 m; update LC3
+   once the final WP5 radius is chosen.
 
 ## Interface WP5 relies on (please keep stable, or tell WP5 when it changes)
 - `config.build_fitting_loads(cfg)` returns `(cases, loads, labels, thermal_mask, F1_info)`;

@@ -46,12 +46,17 @@ which uses the PLACEHOLDER `wp4.fallback` values and marks the report **NOT FOR 
 all propellant tanks (max 1.07 m3 combined) sit inside the cylindrical part, so
 V = `V_m3` x (1 + `margin_fraction`) with only pi R^2 L counted (`caps_hold_propellant = false`).
 Alternative: `source = propellant` (propellant mass / density x (1 + ullage), the shell is the
-tank). The design shell (`shell.R_m`, `L_m`) is checked against this volume. `geometry_sweep` tries every
-radius in its range; the length follows from the volume, so every candidate holds the same
-volume. Each candidate runs the full mass loop (pressure, Euler + shell buckling, brackets),
+tank). The design shell (`shell.R_m`, `L_m`) is checked against this volume. The shell radius must equal the radius of an Ariane 6
+standard launch adapter (`launcher.adapter_diameters_m` = 937, 1194 and 1666 mm, Ariane 6 User's
+Manual, Issue 2 Rev 0, March 2021, section 5.1 and Table 5.4.1a), because the cylinder sits directly
+on the adapter's separation ring. `geometry_sweep` tries only those radii; the length follows from
+the volume, so every candidate holds the same volume. Each candidate runs the full mass loop (pressure, Euler + shell buckling, brackets),
 for every material and pressure case listed. The report ranks them and marks the lightest
 feasible one; `geometry_sweep.png` shows mass, buckling margins, shape and t1 against R.
 With `use_best_geometry: true` the best geometry becomes the design; with `false` it only ranks.
+The `bounds` block is enforced: the tool stops if `shell.R_m` / `L_m` are outside it or `shell.R_m` is
+not an adapter radius, `size_shell` only searches t1 inside `bounds.t1_m`, and a sweep candidate with R,
+L or t1 outside the bounds is infeasible.
 
 ## Baseline design
 `wp5_design.json -> baseline` selects THE design (material + pressurised or not). The mass

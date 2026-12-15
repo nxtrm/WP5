@@ -308,6 +308,52 @@ def test_thin_gauge_makes_buckling_drive_in_sweep(cfg):
     assert any(r["driver"] == "buckling" for r in rows)
 
 
+def test_geometry_sweep_uses_only_adapter_radii(cfg):
+    radii = [d / 2 for d in cfg["launcher"]["adapter_diameters_m"]]
+    rows = T.sweep_geometry(cfg)["rows"]
+    assert sorted({r["R_m"] for r in rows}) == pytest.approx(sorted(radii))
+    b = cfg["bounds"]
+    for r in rows:
+        if r["feasible"]:
+            for key in ("R_m", "L_m", "t1_m"):
+                assert b[key][0] <= r[key] <= b[key][1]
+
+
+def test_adapter_radius_outside_bounds_is_infeasible(cfg):
+    c = copy.deepcopy(cfg)
+    c["launcher"]["adapter_diameters_m"] = c["launcher"]["adapter_diameters_m"] + [2.624]
+    rows = [r for r in T.sweep_geometry(c)["rows"] if r["R_m"] == pytest.approx(1.312)]
+    assert rows and not any(r["feasible"] for r in rows)
+    assert all(any("R_m" in x and "outside bounds" in x for x in r["problems"]) for r in rows)
+
+
+def test_shell_radius_must_be_an_adapter_radius(tmp_path):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    d["shell"]["R_m"] = 0.78
+    open(p, "w").write(json.dumps(d))
+    with pytest.raises(SystemExit, match="launch adapter radius"):
+        C.load_config(p)
+
+
+def test_shell_length_outside_bounds_stops(tmp_path):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    d["shell"]["L_m"] = d["bounds"]["L_m"][1] + 1
+    open(p, "w").write(json.dumps(d))
+    with pytest.raises(SystemExit, match="shell.L_m"):
+        C.load_config(p)
+
+
+def test_size_shell_stays_inside_t1_bounds(ctx):
+    m = ctx.mats[ctx.cfg["baseline"]["material"]]
+    lo, hi = ctx.cfg["bounds"]["t1_m"]
+    t, _, _ = T.size_shell(ctx.cfg["shell"]["R_m"], ctx.cfg["shell"]["L_m"], 1e4, 0.0, False, m, ctx)
+    assert lo <= t <= hi
+    with pytest.raises(RuntimeError, match="bounds.t1_m"):     # needs far more than 10 mm
+        T.size_shell(ctx.cfg["shell"]["R_m"], ctx.cfg["shell"]["L_m"], 1e9, 0.0, False, m, ctx)
+
+
 def test_use_best_geometry_changes_the_design(tmp_path):
     p = write_design(tmp_path)
     d = json.loads(open(p).read())

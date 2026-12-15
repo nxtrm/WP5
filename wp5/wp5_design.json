@@ -63,11 +63,13 @@
   },
 
   "launcher": {
-    "_note": "WP4 report Table 2.4: Ariane 6 / Falcon 9 envelope, adopted -6.0 to +2.5 g longitudinal and 2.5 g lateral (accelerations are read from the WP4 load cases). adapter and fairing sizes are PLACEHOLDERS.",
+    "_note": "WP4 report Table 2.4: Ariane 6 / Falcon 9 envelope, adopted -6.0 to +2.5 g longitudinal and 2.5 g lateral (accelerations are read from the WP4 load cases). Fairing sizes are PLACEHOLDERS.",
     "name": "Ariane 6 / Falcon 9 envelope",
     "n_axial_g": 6.0,
     "n_lateral_g": 2.5,
-    "adapter_diameter_m": 0.937,
+    "adapter_diameters_m": [0.937, 1.194, 1.666],
+    "_adapter_source": "Ariane 6 User's Manual, Issue 2 Revision 0, Arianespace, March 2021: section 5.1 (p. 5-1), 'Off-the-shelf adapters, with separation interface diameter of 937 mm, 1,194 mm, 1,663 mm (TBC) and 1,666 mm are available', and Table 5.4.1a (standard adapters PLA6 937, PLA6 1194, PLA6 1666, clamp-band separation). https://ariane.group/app/uploads/sites/4/2024/10/Mua-6_Issue-2_Revision-0_March-2021.pdf",
+    "_adapter_note": "5.1/5.3: the cylindrical shell sits directly on the adapter's separation ring, so R = adapter diameter / 2 (0.4685, 0.597, 0.833 m). The 1,663 mm (TBC) ring is left out: it is 3 mm from the 1,666 mm one and not confirmed. The 1,780 mm launcher interface (LVA upper ring, manual 5.4) is not a spacecraft adapter. The geometry sweep tries only these radii, and shell.R_m must be one of them.",
     "fairing_diameter_m": 4.6,
     "fairing_height_m": 6.0
   },
@@ -97,8 +99,8 @@
   },
 
   "shell": {
-    "R_m": 0.78,
-    "_R_note": "Bus radius used by WP4 for LC3 (0.78 m, WP4 report Table 2.5, from WP2): confirm that the bus is this cylinder. L_m is a PLACEHOLDER.",
+    "R_m": 0.833,
+    "_R_note": "Must equal one launch adapter radius (launcher.adapter_diameters_m / 2): 0.833 m = PLA6 1666, the adapter closest to the 0.78 m bus radius WP4 used for LC3 (WP4 report Table 2.5, from WP2) - tell WP4. R_m and L_m must lie inside 'bounds'. L_m is a PLACEHOLDER.",
     "L_m": 1.60,
     "p_internal_Pa": 5.0e5,
     "p_atm_Pa": 1.01325e5,
@@ -151,7 +153,7 @@
   },
 
   "bounds": {
-    "_note": "5.6: design variables must stay inside these limits.",
+    "_note": "5.6: design variables must stay inside these limits. Enforced: shell.R_m / L_m outside -> the tool stops; size_shell searches t1 only inside t1_m; the geometry sweep marks a geometry infeasible if R, L or t1 is outside.",
     "R_m": [0.15, 0.85],
     "L_m": [0.50, 5.00],
     "t1_m": [0.0005, 0.010],
@@ -175,9 +177,8 @@
   },
 
   "geometry_sweep": {
-    "_note": "5.1/5.3: every radius in R_m, with L from the required volume, runs the full mass loop for every material and pressure case listed. Feasible = converged, all margins >= 0, inside bounds and the checks below. Best = lowest 'objective'. Results: report table, geometry_sweep.png, geometry_sweep.csv.",
+    "_note": "5.1/5.3: every launch adapter radius (launcher.adapter_diameters_m / 2), with L from the required volume, runs the full mass loop for every material and pressure case listed. Feasible = converged, all margins >= 0, R, L and t1 inside 'bounds' and the checks below. Best = lowest 'objective'. Results: report table, geometry_sweep.png, geometry_sweep.csv.",
     "enabled": true,
-    "R_m": {"min": 0.15, "max": 0.85, "step": 0.025},
     "materials": ["Al7075-T73", "Al2219-T87"],
     "_materials_note": "empty list -> baseline material only",
     "pressurised": [false, true],

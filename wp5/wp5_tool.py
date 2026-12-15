@@ -105,26 +105,29 @@ def buckling_check(R: float, t: float, L: float, F_comp: float, M_bend: float, d
 
 def size_shell(R: float, L: float, F_comp: float, M_bend: float, pressurised: bool,
                m: Material, ctx: Context) -> tuple[float, Result, str]:
-    """Thinnest t1 passing pressure strength, minimum gauge and both buckling checks.
-    Returns (t1, buckling result, driving constraint)."""
+    """Thinnest t1 passing pressure strength, minimum gauge and both buckling checks, searched
+    only inside bounds.t1_m (5.6). Returns (t1, buckling result, driving constraint)."""
     s = ctx.cfg["shell"]
+    t_lo, t_hi = ctx.cfg["bounds"]["t1_m"]
     dp = (s["p_internal_Pa"] - s["p_atm_Pa"]) if pressurised else 0.0   # smallest stabilising dp: lift-off
     t_p = t_pressure(R, m, ctx) if pressurised else 0.0
-    t0 = max(t_p, s["t_min_gauge_m"])
-    for t in np.arange(t0, 0.05, s["t_step_m"]):
+    t0 = max(t_p, s["t_min_gauge_m"], t_lo)
+    for t in np.arange(t0, t_hi + 1e-12, s["t_step_m"]):
         b = buckling_check(R, t, L, F_comp, M_bend, dp, m, ctx)
         if b["MS_euler"] >= 0 and b["MS_shell"] >= 0:
             if t > t0 + 1e-12:
                 driver = "buckling"
-            elif t_p >= s["t_min_gauge_m"]:
+            elif t_p >= max(s["t_min_gauge_m"], t_lo):
                 driver = "pressure"
-            else:
+            elif s["t_min_gauge_m"] >= t_lo:
                 driver = "minimum gauge"
+            else:
+                driver = "t1 lower bound"
             b["MS_pressure"] = (ctx.strength(m) / (ctx.SF_pressure * s["p_internal_Pa"] * R / t) - 1
                                 if pressurised else math.inf)
             return float(t), b, driver
-    raise RuntimeError(f"no shell thickness below 50 mm passes buckling "
-                       f"(R = {R} m, L = {L} m, F = {F_comp:.0f} N): change R, L or the material")
+    raise RuntimeError(f"no shell thickness inside bounds.t1_m = [{t_lo}, {t_hi}] m passes pressure and "
+                       f"buckling (R = {R} m, L = {L} m, F = {F_comp:.0f} N): change R, L or the material")
 
 
 # ======================================================================================
@@ -421,9 +424,9 @@ def validate(R: float, L: float, ctx: Context) -> list[str]:
         w.append("shell diameter larger than the fairing")
     if L > lv["fairing_height_m"]:
         w.append("shell longer than the fairing")
-    if abs(2 * R - lv["adapter_diameter_m"]) / lv["adapter_diameter_m"] > 0.25:
-        w.append(f"shell diameter {2*R:.2f} m differs > 25 % from the launch adapter "
-                 f"({lv['adapter_diameter_m']} m): a conical adapter / transition ring is needed")
+    if not any(math.isclose(R, Ra, abs_tol=1e-6) for Ra in adapter_radii(ctx.cfg)):
+        w.append(f"shell radius {R:.4f} m is not a launch adapter radius "
+                 f"({', '.join(f'{Ra:.4f}' for Ra in adapter_radii(ctx.cfg))} m)")
     return w
 
 
@@ -494,6 +497,12 @@ def required_volume(cfg: Config) -> tuple[float, str]:
                f"(1 + {v['ullage_fraction']:.2f} ullage)")
 
 
+def adapter_radii(cfg: Config) -> list[float]:
+    """5.1/5.3: the cylinder sits on the launch adapter's separation ring, so its radius is one of
+    the adapter radii (Ariane 6 User's Manual, Issue 2 Rev 0, 5.1 and Table 5.4.1a)."""
+    return [d / 2 for d in cfg["launcher"]["adapter_diameters_m"]]
+
+
 def length_for_volume(R: float, V: float, cfg: Config) -> float:
     """Cylindrical length L so that pi R^2 L + cap volume = V (<= 0: the caps alone are too big)."""
     return (V - caps_volume(R, cfg)) / (math.pi * R ** 2)
@@ -511,10 +520,11 @@ def _geometry_cfg(cfg: Config, R: float, L: float) -> Config:
 
 
 def sweep_geometry(cfg: Config) -> Result:
-    """Every radius in geometry_sweep.R_m with L from the required volume, for every material
-    and pressure case listed. Each geometry runs the full mass loop (shell + buckling +
-    brackets + panels). A geometry is feasible when it converges with all margins >= 0 and
-    passes the geometric checks; the best one per case has the lowest 'objective'."""
+    """Every launch adapter radius (adapter_radii) with L from the required volume, for every
+    material and pressure case listed. Each geometry runs the full mass loop (shell + buckling +
+    brackets + panels). A geometry is feasible when it converges with all margins >= 0, R, L and
+    t1 lie inside 'bounds' (size_shell only searches t1 inside them) and it passes the geometric
+    checks; the best one per case has the lowest 'objective'."""
     gs, b = cfg["geometry_sweep"], cfg["bounds"]
     V, V_note = required_volume(cfg)
     mats = gs.get("materials") or [cfg["baseline"]["material"]]
@@ -522,7 +532,7 @@ def sweep_geometry(cfg: Config) -> Result:
     con = gs.get("constraints", {})
     lv = cfg["launcher"]
     rows = []
-    for R in expand(gs["R_m"]):
+    for R in adapter_radii(cfg):
         L = length_for_volume(R, V, cfg)
         H = L + (2 * R if cfg["shell"]["end_caps"] == "hemispherical" else 0.0)
         geo = dict(R_m=R, L_m=L, H_m=H, L_over_D=L / (2 * R))
@@ -530,14 +540,12 @@ def sweep_geometry(cfg: Config) -> Result:
             for m in mats:
                 for p in press:
                     rows.append(geo | dict(material=m, pressurised=p, feasible=False, converged=False,
-                                           problems=["end caps alone are larger than the required volume"],
-                                           notes=[]))
+                                           problems=["end caps alone are larger than the required volume"]))
             continue
         c2 = _geometry_cfg(cfg, R, L)
         ctx = Context(c2)
         checks = [x for x in validate(R, L, ctx) if "trade-off score" not in x]
-        notes = [x for x in checks if "launch adapter" in x]                # mismatch = note only
-        problems = [x for x in checks if "launch adapter" not in x and "fairing" not in x]
+        problems = [x for x in checks if "fairing" not in x]              # fairing checked below
         for key, val in (("R_m", R), ("L_m", L)):
             if not b[key][0] <= val <= b[key][1]:
                 problems.append(f"{key} = {val:.3f} outside bounds {b[key]}")
@@ -559,7 +567,7 @@ def sweep_geometry(cfg: Config) -> Result:
                     r = converge(m, p, ctx, R, L)
                 except RuntimeError as e:                          # e.g. no bracket / thickness found
                     rows.append(geo | dict(material=m, pressurised=p, feasible=False, converged=False,
-                                           problems=problems + [str(e)], notes=notes))
+                                           problems=problems + [str(e)]))
                     continue
                 bk = r["buckling"]
                 ms_min = min(bk["MS_euler"], bk["MS_shell"], bk.get("MS_pressure", math.inf))
@@ -569,8 +577,8 @@ def sweep_geometry(cfg: Config) -> Result:
                     MS_euler=bk["MS_euler"], MS_shell=bk["MS_shell"], MS_pressure=bk.get("MS_pressure", math.inf),
                     m_shell_kg=r["masses_kg"]["shell"], m_caps_kg=r["masses_kg"]["caps"],
                     m_struct_kg=r["m_struct_kg"], m_total_kg=r["m_total_kg"], converged=r["converged"],
-                    feasible=r["converged"] and ms_min >= 0 and not problems,
-                    problems=problems, notes=notes))
+                    feasible=r["converged"] and ms_min >= -1e-9 and not problems,   # tol: t = t_pressure gives MS = 0 +- round-off
+                    problems=problems))
     obj = gs.get("objective", "m_struct_kg")
     best = {}
     for m in mats:
