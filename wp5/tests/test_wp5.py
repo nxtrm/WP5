@@ -187,20 +187,6 @@ def test_pressure_raises_shell_buckling_stress():
     assert T.sigma_shell(0.5, 1e-3, 1.6, 4e5, m) > T.sigma_shell(0.5, 1e-3, 1.6, 0.0, m)
 
 
-def test_critical_diameter_inverts_penetration():
-    t = 1.5e-3
-    d = T.critical_diameter(t, 2.7, 8.0, 0.7)
-    assert T.penetration_depth(d, 2.7, 8.0, 0.7)[1] == pytest.approx(t)
-
-
-def test_flux_loglog_interpolation_is_exact_for_power_law():
-    d = np.array([1e-4, 1e-3, 1e-2])
-    fl = 1e-6 * d ** -2.5
-    f, inside = T.flux_at(3e-4, (d, fl))
-    assert inside and f == pytest.approx(1e-6 * 3e-4 ** -2.5)
-    assert not T.flux_at(1e-5, (d, fl))[1]
-
-
 def test_sandwich_mass(ctx):
     s = ctx.cfg["sandwich"]
     expect = 2 * 2 * 0.19805e-3 * 1611.0 + 0.015 * 48.2
@@ -388,7 +374,7 @@ def test_use_best_geometry_changes_the_design(tmp_path):
     d["geometry_sweep"]["use_best_geometry"] = True
     open(p, "w").write(json.dumps(d))
     out = tmp_path / "out"
-    assert T.main([p, "--out", str(out), "--no-plots"]) == 0
+    assert T.main([p, "--out", str(out)]) == 0
     s = json.loads((out / "summary.json").read_text())
     applied = s["geometry"]["applied"]
     assert s["baseline"]["R_m"] == pytest.approx(applied["R_m"])
@@ -397,26 +383,14 @@ def test_use_best_geometry_changes_the_design(tmp_path):
 
 # --------------------------------------------------------------------------- end to end
 
-def test_main_writes_all_outputs(tmp_path):
+def test_main_writes_all_outputs(tmp_path, capsys):
     out = tmp_path / "out"
-    assert T.main([write_design(tmp_path), "--out", str(out), "--no-plots"]) == 0
-    for f in ("report_wp5.md", "summary.json", "materials.csv"):
+    assert T.main([write_design(tmp_path), "--out", str(out)]) == 0
+    for f in ("summary.json", "materials.csv", "geometry_sweep.csv"):
         assert (out / f).exists()
+    assert not list(out.glob("*.png")) and not list(out.glob("*.md"))   # no figures, no report
     s = json.loads((out / "summary.json").read_text())
     assert s["baseline"]["material"] == json.load(open(os.path.join(WP5, "wp5_design.json")))["baseline"]["material"]
-    rep = (out / "report_wp5.md").read_text()
-    assert "NOT FOR SUBMISSION" not in rep
-
-
-def test_main_with_flux_reports_penetration_probability(tmp_path):
-    p = write_design(tmp_path)
-    d = np.logspace(-5, -2, 7)
-    (tmp_path / "data").mkdir()
-    with open(tmp_path / "data" / "debris_flux.csv", "w") as f:
-        f.write("diameter_m,flux_per_m2_per_yr\n")
-        f.writelines(f"{x},{1e-9 * x ** -2:.6e}\n" for x in d)
-    out = tmp_path / "out"
-    T.main([p, "--out", str(out), "--no-plots"])
-    s = json.loads((out / "summary.json").read_text())
-    pen = s["impact"]["penetration"]
-    assert len(pen) == 3 and all(0 < x["P_pen"] < 1 for x in pen)
+    assert s["wp4"]["fallbacks_used"] == []
+    console = capsys.readouterr().out
+    assert "Trade-off" in console and "PLACEHOLDER WP4" not in console

@@ -9,17 +9,17 @@ AE2111-I WP5 - main structural shell (same structure as wp4/wp4_tool.py)
         pull-through, same checks as WP4), loads into the shell Bx, By, Bz
   5.6   mass loop until convergence, bounds check, sensitivity analysis,
         material trade-off
-  5.7   penetration depth + impact probability from an ORDEM/MASTER flux file
 
 Every input lives in wp5_design.json. Shared data (materials, fasteners,
 safety factors, launch loads, solar array mass, trade-off scores) is read from
 the WP4 files; the selected WP4 fitting is evaluated with WP4's own evaluate()
 and re-checked on the WP5 shell. See wp5_config.py.
 
-Run:  python wp5_tool.py [wp5_design.json] [--out DIR] [--no-plots] [--allow-fallback]
-Outputs (analysis_options.output_dir): report_wp5.md, summary.json,
-materials.csv and figures. 'baseline' in the JSON selects THE design used for
-every single-design result (breakdown, brackets, sensitivity, debris).
+Run:  python wp5_tool.py [wp5_design.json] [--out DIR] [--allow-fallback]
+Outputs: a console summary, and in analysis_options.output_dir summary.json
+(every result), materials.csv and geometry_sweep.csv. 'baseline' in the JSON
+selects THE design used for every single-design result (breakdown, brackets,
+WP4 re-check, bounds, sensitivity).
 """
 
 from __future__ import annotations
@@ -663,183 +663,49 @@ def tradeoff(results: list[Result], ctx: Context) -> list[Result]:
 
 
 # ======================================================================================
-# 5.7 Meteoroids / orbital debris
+# Output: console summary and JSON
 # ======================================================================================
 
-PEN_EXP_M, PEN_EXP_V, PEN_EXP_RHO = 0.352, 0.875, 0.167   # brief: t = K m^0.352 v^0.875 rho^0.167
+def all_warnings(res: Result) -> list[str]:
+    return res["load_warnings"] + res["validation"] + res["wp4_consistency"]
 
 
-def penetration_K(wall_material: str, ctx: Context) -> float:
-    """K depends on the TARGET (wall) material; debris.K_by_material overrides debris.K."""
-    d = ctx.cfg["debris"]
-    return d.get("K_by_material", {}).get(wall_material, d["K"])
+def print_summary(res: Result, ctx: Context) -> None:
+    w4 = ctx.wp4
+    base = res["baseline"]
+    print(f"\nWP4 link: {w4['source']} | n_axial {ctx.n_axial:.2f} g, n_lateral {ctx.n_lateral:.2f} g | "
+          f"SF joints {ctx.SF:.3f}, buckling {ctx.SF_buckling:.3f} | fitting {w4['mass_per_fitting_kg']*1e3:.1f} g, "
+          f"resultant {w4['resultant_N']:.0f} N")
+    for w in all_warnings(res):
+        print(f"  WARNING: {w}")
+    print(f"\nFixed (non-WP5) mass {res['fixed_mass_kg']:.1f} kg | sandwich {res['sandwich_kg_m2']:.3f} kg/m2 | "
+          f"tank attachments: {res['tank_best']['n']} x {res['tank_best']['m_one_kg']*1e3:.1f} g")
+    print(f"\n  {'material':<13}{'5bar':>5}{'t1[mm]':>8}{'driver':>15}{'MS Euler':>10}{'MS shell':>10}"
+          f"{'m_str[kg]':>11}{'m_tot[kg]':>11}")
+    for r in res["designs"]:
+        b = r["buckling"]
+        tag = "  <- baseline" if r is base else ""
+        print(f"  {r['material']:<13}{'yes' if r['pressurised'] else 'no':>5}{r['t1_m']*1e3:>8.2f}{r['driver']:>15}"
+              f"{b['MS_euler']:>10.1f}{b['MS_shell']:>10.3f}{r['m_struct_kg']:>11.2f}{r['m_total_kg']:>11.1f}{tag}")
+    g = res.get("geometry")
+    if g:
+        print(f"\nGeometry sweep at V = {g['V_m3']:.3f} m3 ({g['V_note']}):")
+        for (m, p), r in g["best"].items():
+            print(f"  best {m:<13} {'5 bar' if p else 'no pres.':<8} R = {r['R_m']:.3f} m, L = {r['L_m']:.3f} m, "
+                  f"H = {r['H_m']:.3f} m, t1 = {r['t1_m']*1e3:.2f} mm ({r['driver']}), m_struct = {r['m_struct_kg']:.2f} kg")
+        if not g["best"]:
+            print("  no feasible geometry in the range - see geometry_sweep.csv")
+        if g.get("applied"):
+            print(f"  -> design geometry set to R = {g['applied']['R_m']:.3f} m, L = {g['applied']['L_m']:.3f} m")
+    print("\nTrade-off (weighted total, higher = better):")
+    for r in res["tradeoff"]:
+        print(f"  {r['material']:13s} {r['weighted_total']:.2f}")
+    print(f"\nSensitivity of baseline structure mass ({base['material']}):")
+    for r in res["sensitivity"]:
+        print(f"  {r['parameter']:<45}{r['low_pct']:+7.2f} %{r['high_pct']:+8.2f} %")
+    if w4["fallbacks_used"]:
+        print("\n  *** PLACEHOLDER WP4 VALUES USED - results are NOT final ***")
 
-
-def penetration_depth(d_m: float, rho_gcm3: float, v_kms: float, K: float) -> tuple[float, float]:
-    """(particle mass [g], penetration depth [m]); equation in g, km/s, g/cm3 -> cm."""
-    m_g = rho_gcm3 * math.pi / 6 * (d_m * 100) ** 3
-    t_cm = K * m_g ** PEN_EXP_M * v_kms ** PEN_EXP_V * rho_gcm3 ** PEN_EXP_RHO
-    return m_g, t_cm / 100
-
-
-def critical_diameter(t_m: float, rho_gcm3: float, v_kms: float, K: float) -> float:
-    """Smallest particle diameter [m] that just penetrates a wall of thickness t_m
-    (penetration_depth inverted for d)."""
-    m_g = (t_m * 100 / (K * v_kms ** PEN_EXP_V * rho_gcm3 ** PEN_EXP_RHO)) ** (1 / PEN_EXP_M)
-    return (6 * m_g / (math.pi * rho_gcm3)) ** (1 / 3) / 100
-
-
-def penetration(t_wall: float, wall_material: str, ctx: Context) -> list[Result]:
-    K = penetration_K(wall_material, ctx)
-    rows = []
-    for p in ctx.cfg["debris"]["particles"]:
-        m_g, t = penetration_depth(p["d_m"], p["rho_gcm3"], p["v_kms"], K)
-        rows.append(dict(name=p["name"], d_m=p["d_m"], mass_g=m_g, t_m=t, penetrates=t > t_wall,
-                         d_crit_m=critical_diameter(t_wall, p["rho_gcm3"], p["v_kms"], K)))
-    return rows
-
-
-def load_flux(ctx: Context) -> Optional[tuple[np.ndarray, np.ndarray]]:
-    """Cumulative flux curve (diameter_m, flux >= d per m2 per yr), sorted by diameter."""
-    path = os.path.join(ctx.cfg["base_dir"], ctx.cfg["debris"]["flux_csv"])
-    if not os.path.exists(path):
-        return None
-    with open(path, newline="") as f:
-        data = [(float(r["diameter_m"]), float(r["flux_per_m2_per_yr"]))
-                for r in csv.DictReader(f) if r.get("diameter_m", "").strip()]
-    if not data:
-        return None
-    data.sort()
-    return np.array([d for d, _ in data]), np.array([fl for _, fl in data])
-
-
-def flux_at(d_m: float, curve: tuple[np.ndarray, np.ndarray]) -> tuple[float, bool]:
-    """Log-log interpolation of the cumulative flux. Returns (flux, inside_data_range);
-    outside the range the nearest end value is used."""
-    d, fl = curve
-    inside = d[0] <= d_m <= d[-1]
-    if len(d) == 1:
-        return float(fl[0]), inside
-    pos = fl > 0
-    if pos.sum() < 2:
-        return float(np.interp(d_m, d, fl)), inside
-    lf = np.interp(math.log10(d_m), np.log10(d[pos]), np.log10(fl[pos]))
-    return float(10 ** lf), inside
-
-
-def impact_risk(penet: list[Result], ctx: Context) -> Optional[Result]:
-    """N = flux(d >= d) A T, P(>= 1) = 1 - exp(-N) (Poisson), both for the listed flux
-    diameters and for the critical (just penetrating) diameter of every particle type."""
-    curve = load_flux(ctx)
-    if curve is None:
-        return None
-    d = ctx.cfg["debris"]
-    s = ctx.cfg["shell"]
-    A = d["exposed_area_m2"] or 2 * math.pi * s["R_m"] * s["L_m"]
-    T = ctx.cfg["mission"]["mission_duration_yr"]
-    rows = [dict(d_m=float(x), N=float(fl) * A * T, P_hit=1 - math.exp(-float(fl) * A * T))
-            for x, fl in zip(*curve)]
-    pen = []
-    for p in penet:
-        fl, inside = flux_at(p["d_crit_m"], curve)
-        N = fl * A * T
-        pen.append(dict(name=p["name"], d_crit_m=p["d_crit_m"], N=N, P_pen=1 - math.exp(-N),
-                        extrapolated=not inside))
-    return dict(A_m2=A, T_yr=T, rows=rows, penetration=pen)
-
-
-# ======================================================================================
-# Plots
-# ======================================================================================
-
-def make_plots(results: list[Result], base: Result, geometry: Optional[Result], ctx: Context,
-               out_dir: str) -> list[str]:
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
-        print("  matplotlib not installed -> no figures")
-        return []
-    s = ctx.cfg["shell"]
-    files = []
-    m = ctx.mats[base["material"]]
-
-    fig, ax = plt.subplots(figsize=(6, 4))
-    dps = np.linspace(0, s["p_internal_Pa"], 80)
-    for f in (1, 1.5, 2):
-        t = f * base["t1_m"]
-        ax.plot(dps / 1e5, [sigma_shell(s["R_m"], t, s["L_m"], p, m) / 1e6 for p in dps], label=f"t1 = {t*1e3:.2f} mm")
-    ax.set(xlabel="pressure difference [bar]", ylabel="shell buckling stress [MPa]",
-           title=f"Effect of internal pressure ({base['material']})")
-    ax.grid(True); ax.legend(); fig.tight_layout()
-    files.append(os.path.join(out_dir, "pressure_effect.png")); fig.savefig(files[-1], dpi=200); plt.close(fig)
-
-    mats = s["materials"]
-    mp = [next(r["m_struct_kg"] for r in results if r["material"] == x and r["pressurised"]) for x in mats]
-    m0 = [next(r["m_struct_kg"] for r in results if r["material"] == x and not r["pressurised"]) for x in mats]
-    x = np.arange(len(mats))
-    fig, ax = plt.subplots(figsize=(7.5, 4))
-    ax.bar(x - 0.2, mp, 0.4, label="with 5 bar")
-    ax.bar(x + 0.2, m0, 0.4, label="without pressure")
-    ax.set_xticks(x, mats, rotation=25, ha="right")
-    ax.set(ylabel="structure mass [kg]"); ax.grid(True, axis="y"); ax.legend(); fig.tight_layout()
-    files.append(os.path.join(out_dir, "material_comparison.png")); fig.savefig(files[-1], dpi=200); plt.close(fig)
-
-    if geometry and any("m_struct_kg" in r for r in geometry["rows"]):
-        files.append(plot_geometry(geometry, ctx, out_dir, plt))
-
-    fig, ax = plt.subplots(figsize=(6, 4))
-    for r in results:
-        if not r["pressurised"]:
-            ax.plot([h["it"] for h in r["history"]], [h["m_total_kg"] for h in r["history"]], "o-", label=r["material"])
-    ax.set(xlabel="iteration", ylabel="total spacecraft mass [kg]", title="Mass convergence (unpressurised)")
-    ax.grid(True); ax.legend(fontsize=7); fig.tight_layout()
-    files.append(os.path.join(out_dir, "convergence.png")); fig.savefig(files[-1], dpi=200); plt.close(fig)
-    return files
-
-
-
-def plot_geometry(geometry: Result, ctx: Context, out_dir: str, plt) -> str:
-    """2x2 figure of the constant-volume sweep: structure mass, buckling margins, shape and t1
-    against R. One line per material / pressure case; best feasible geometry marked."""
-    fig, ax = plt.subplots(2, 2, figsize=(11, 8))
-    cases = sorted({(r["material"], r["pressurised"]) for r in geometry["rows"]})
-    for m, p in cases:
-        rs = [r for r in geometry["rows"] if r["material"] == m and r["pressurised"] == p and "m_struct_kg" in r]
-        if not rs:
-            continue
-        lab = f"{m}, {'5 bar' if p else 'no pressure'}"
-        R = [r["R_m"] for r in rs]
-        line, = ax[0, 0].plot(R, [r["m_struct_kg"] for r in rs], "-", label=lab)
-        bad = [r for r in rs if not r["feasible"]]
-        ax[0, 0].plot([r["R_m"] for r in bad], [r["m_struct_kg"] for r in bad], "x", color=line.get_color())
-        b = geometry["best"].get((m, p))
-        if b:
-            ax[0, 0].plot(b["R_m"], b["m_struct_kg"], "o", ms=9, mfc="none", color=line.get_color())
-        ax[0, 1].semilogy(R, [max(r["MS_euler"], 1e-3) for r in rs], "--", color=line.get_color())
-        ax[0, 1].semilogy(R, [max(r["MS_shell"], 1e-3) for r in rs], "-", color=line.get_color())
-        ax[1, 1].plot(R, [r["t1_m"] * 1e3 for r in rs], "-", color=line.get_color(), label=lab)
-    for p in sorted({r["pressurised"] for r in geometry["rows"]}):    # caps (and H > L) only when pressurised
-        geo = sorted({(r["R_m"], r["L_m"], r["H_m"]) for r in geometry["rows"]
-                      if r["pressurised"] == p and r["L_m"] > 0})
-        case = "5 bar, with caps" if p else "no pressure, flat ends"
-        ax[1, 0].plot([g[0] for g in geo], [g[1] for g in geo], "-" if p else ":", label=f"L ({case})")
-        ax[1, 0].plot([g[0] for g in geo], [g[2] for g in geo], "--" if p else "-.", label=f"H ({case})")
-    ax[0, 0].set(xlabel="R [m]", ylabel="structure mass [kg]",
-                 title=f"Constant volume V = {geometry['V_m3']:.3f} m$^3$ (o = best, x = violates a check)")
-    ax[0, 1].set(xlabel="R [m]", ylabel="margin of safety (log)", title="Buckling: Euler (dashed), shell (solid)")
-    ax[1, 0].set(xlabel="R [m]", ylabel="[m]", title="Shape for the required volume")
-    ax[1, 1].set(xlabel="R [m]", ylabel="t1 [mm]", title="Shell thickness")
-    ax[0, 0].legend(fontsize=7)
-    ax[1, 0].legend(fontsize=8)
-    for a in ax.flat:
-        a.grid(True, which="both", alpha=0.4)
-    fig.tight_layout()
-    path = os.path.join(out_dir, "geometry_sweep.png")
-    fig.savefig(path, dpi=200)
-    plt.close(fig)
-    return path
 
 def json_safe(o: Any) -> Any:
     if isinstance(o, dict):
@@ -862,13 +728,10 @@ def json_safe(o: Any) -> Any:
 # ======================================================================================
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    from wp5_report import report_md, print_summary
-
     ap = argparse.ArgumentParser(description="AE2111-I WP5 main structural shell")
     ap.add_argument("config", nargs="?",
                     default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "wp5_design.json"))
     ap.add_argument("--out", help="output directory (overrides analysis_options.output_dir)")
-    ap.add_argument("--no-plots", action="store_true")
     ap.add_argument("--allow-fallback", action="store_true",
                     help="use the PLACEHOLDER wp4.fallback values if wp4/config.py or "
                          "wp4/results/summary.json cannot be used (default: stop)")
@@ -916,16 +779,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     res["geometry"] = geometry
     print("Sensitivity analysis ...")
     res["sensitivity"] = sensitivity(cfg)
-    res["penetration"] = penetration(base["t1_m"], base["material"], ctx)
-    res["impact"] = impact_risk(res["penetration"], ctx)
 
-    plots = []
-    if cfg["analysis_options"].get("plots", True) and not a.no_plots:
-        plots = make_plots(results, base, geometry, ctx, out_dir)
-    res["plots"] = [os.path.basename(p) for p in plots]
-
-    with open(os.path.join(out_dir, "report_wp5.md"), "w", encoding="utf8") as f:
-        f.write(report_md(res, ctx))
     with open(os.path.join(out_dir, "materials.csv"), "w", newline="") as f:
         wr = csv.writer(f)
         wr.writerow(["material", "pressurised", "t1_mm", "driver", "MS_pressure", "MS_euler", "MS_shell",

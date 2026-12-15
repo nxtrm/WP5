@@ -2,7 +2,8 @@
 
 This walkthrough follows one normal run from command-line input to generated files. The
 main calculation code is in `wp5_tool.py`; configuration loading and the WP4 connection
-are in `wp5_config.py`; `wp5_report.py` formats the human-readable report.
+are in `wp5_config.py`. There is no report or figure generation: results go to the console and to
+`summary.json` / CSV files.
 
 ## Run it
 
@@ -16,7 +17,7 @@ WP5 calls the WP4 code directly (`wp4/config.py` and `wp4/wp4_tool.py`), so WP4 
 to be run first. Run `wp4/wp4_tool.py` only to reproduce the WP4 sweep itself.
 
 The WP5 command accepts an optional design JSON path, `--out DIR` to override the output
-directory, `--no-plots` to skip figures, and `--allow-fallback` to permit explicitly
+directory and `--allow-fallback` to permit explicitly
 marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cannot be used). Without a config path, it uses `wp5/wp5_design.json`.
 
 ## One run, step by step
@@ -89,8 +90,7 @@ marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cann
 
 9. **Select the baseline and run design checks.** `baseline.material` and
    `baseline.pressurised` select the already-calculated case used for the detailed mass
-   breakdown, bracket tables, WP4 wall-consistency check, bounds check, and debris
-   analysis. `validate()` checks layout and launcher/fairing constraints. These checks
+   breakdown, bracket tables, WP4 wall-consistency check, and bounds check. `validate()` checks layout and launcher/fairing constraints. These checks
    report warnings; they do not silently change the design.
 
 10. **Run the comparison analyses.**
@@ -99,17 +99,9 @@ marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cann
     - `sensitivity()` reruns the baseline with each listed parameter changed up and down
       by `sensitivity.delta_fraction`.
 
-11. **Estimate debris penetration risk.** `penetration()` applies the configured
-    particle penetration equation to the baseline wall. If the configured cumulative
-    flux CSV exists and contains data, `impact_risk()` interpolates flux at the critical
-    particle sizes and estimates expected impacts and probability over the mission
-    duration. Without usable flux data, penetration depths are still reported, but
-    impact probabilities are omitted.
-
-12. **Write the outputs.** If plots are enabled, `make_plots()` creates figures. Then
-    `wp5_report.py` generates `report_wp5.md` and the console summary; `main()` writes
-    `summary.json`, `materials.csv` and `geometry_sweep.csv`. These files and figures go into the selected
-    output directory.
+11. **Write the outputs.** `main()` writes `summary.json`, `materials.csv` and
+    `geometry_sweep.csv` to the output directory, then `print_summary()` prints the
+    console summary (warnings, material table, best geometries, trade-off, sensitivity).
 
 ## Where to change things
 
@@ -117,6 +109,6 @@ marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cann
   options in `wp5_design.json`.
 - Shared WP4-owned data should be changed in the WP4 files, not duplicated in WP5.
 - Change calculation logic in `wp5_tool.py`; change input linking and validation in
-  `wp5_config.py`; change report presentation in `wp5_report.py`.
+  `wp5_config.py`; change the console summary in `print_summary()`.
 - Run the focused suite with `python -m pytest wp5/tests`. The tests use fixture WP4
   files, so they do not depend on generated real WP4 results.

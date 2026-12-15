@@ -19,8 +19,8 @@ pip install -r requirements.txt
 
 ## Run
 ```
-python wp5/wp5_tool.py      # -> wp5/results/report_wp5.md, summary.json, materials.csv,
-                            #    geometry_sweep.csv, figures
+python wp5/wp5_tool.py      # -> console summary + wp5/results/summary.json, materials.csv,
+                            #    geometry_sweep.csv (no report, no figures)
 ```
 WP5 does not need `wp4/results/`: it calls the WP4 code directly. Run `wp4/wp4_tool.py` only
 to reproduce the WP4 sweep itself.
@@ -54,7 +54,7 @@ the volume, so every candidate holds the same volume. Only the pressurised shell
 total height is H = L + 2R (hemispherical caps), while the unpressurised shell is an open, flat-ended
 cylinder with H = L. Each candidate runs the full mass loop (pressure, Euler + shell buckling, brackets),
 for every material in `shell.materials` (the same candidates as the trade-off) and every pressure case listed. The report ranks them and marks the lightest
-feasible one; `geometry_sweep.png` shows mass, buckling margins, shape and t1 against R.
+feasible one (console summary, `geometry_sweep.csv`).
 With `use_best_geometry: true` the best geometry becomes the design; with `false` it only ranks.
 The `bounds` block is enforced: the tool stops if `shell.R_m` / `L_m` are outside it or `shell.R_m` is
 not an adapter radius, `size_shell` only searches t1 inside `bounds.t1_m`, and a sweep candidate with R,
@@ -63,8 +63,7 @@ L or t1 outside the bounds is infeasible.
 ## Baseline design
 `wp5_design.json -> baseline` selects THE design (material + pressurised or not). The mass
 breakdown, L-bracket table, WP4 wall check, bounds check, sensitivity
-analysis and debris check all use it. The report warns when the trade-off picks a different
-material.
+analysis all use it. The console summary marks it in the material table.
 
 ## Tests
 ```
@@ -78,8 +77,7 @@ wp4/
   design_space.json   config.py   wp4_tool.py   plot_bruhn.py
   graphs/D12.csv  graphs/D13.csv  graphs/D14.csv  graphs/D15.csv
 wp5/
-  wp5_design.json     wp5_config.py   wp5_report.py   wp5_tool.py
-  data/debris_flux.csv               (paste ORDEM 3.2 / MASTER flux here)
+  wp5_design.json     wp5_config.py   wp5_tool.py
   NOTES_FOR_WP4_TEAM.md              (issues found while linking)
   tests/                             (pytest; fixtures/wp4 = mock WP4 data)
 ```

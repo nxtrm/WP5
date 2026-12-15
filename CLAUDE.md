@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-TU Delft AE2111-I (spacecraft design) student project. `wp4/` sizes the lug fitting that attaches a solar array / RTG to the spacecraft wall (WP4 team's code). `wp5/` designs the main structural cylindrical shell (the WP5 assignment, brief = `AE2111-I_2026_Spacecraft_WP5 (2).pdf`, sections 5.1–5.8). WP5 **consumes WP4 outputs**. Both tools are config-driven Python scripts that write a Markdown report, `summary.json`, CSVs and figures. The full source code goes in the report appendix, so keep code readable, and keep comments that cite the brief's section and equation numbers.
+TU Delft AE2111-I (spacecraft design) student project. `wp4/` sizes the lug fitting that attaches a solar array / RTG to the spacecraft wall (WP4 team's code). `wp5/` designs the main structural cylindrical shell (the WP5 assignment, brief = `AE2111-I_2026_Spacecraft_WP5 (2).pdf`, sections 5.1–5.8). WP5 **consumes WP4 outputs**. Both tools are config-driven Python scripts. WP5 prints a console summary and writes `summary.json` and CSVs: it has no Markdown report and no figures (removed on purpose to keep the code small; WP4 still uses matplotlib, so it stays in `requirements.txt`). The full source code goes in the report appendix, so keep code readable, and keep comments that cite the brief's section and equation numbers.
 
 ## Commands
 
@@ -13,7 +13,7 @@ Setup on Windows (`.vscode/settings.json` expects `.venv`): `python -m venv .ven
 ```
 python wp5/wp5_tool.py                # any cwd; outputs in wp5/results/ (calls WP4's code itself)
 cd wp4 && python wp4_tool.py          # only to reproduce the WP4 sweep; run from inside wp4/
-python wp5/wp5_tool.py --allow-fallback --no-plots   # use PLACEHOLDER WP4 values (report marked NOT FOR SUBMISSION)
+python wp5/wp5_tool.py --allow-fallback             # use PLACEHOLDER WP4 values (console marks results NOT final)
 python wp5/wp5_tool.py other.json --out DIR
 python -m pytest wp5/tests                          # all tests
 python -m pytest wp5/tests/test_wp5.py -k bracket   # single test / subset
@@ -49,10 +49,9 @@ WP5 does not need a WP4 run first: it evaluates the selected WP4 fitting with WP
 - **5.5** `size_L_bracket`: a brute-force search over bolts per leg × fastener size × width `b` × thickness `t`, with an optional local wall doubler. The checks are bracket bending, bearing and pull-through on the bracket and the wall, and the bolt tension/shear interaction. They mirror WP4's `part_checks` and `fastener_dims`, so keep the two consistent. `shell_loads` puts panel, component and closing-panel masses through the brackets to get the shell loads Bx/By/Bz and the base moment.
 - **5.6** `converge`: a fixed-point loop on structure mass. Total mass gives the compressive load, which gives `size_shell`, which together with `shell_loads` gives a new structure mass. `main` runs it for every `shell.materials` entry × {pressurised, unpressurised}. Then come `tradeoff` (same 1–5 linear scoring as WP4; the quantitative criteria read result keys such as `m_struct_kg` and `cte_mismatch_lug`, and the qualitative ones read `material_scores`), `validate`, `dry_mass_check` (converged dry mass against `mass_budget.wp2_dry_mass_kg`), `wp4_consistency` (WP4's assumed wall must equal the WP5 shell), `check_bounds`, and `sensitivity` (±`delta_fraction`).
 - **5.1/5.3 geometry** `required_volume` gives the volume the shell must enclose (`volume` block). The current setting is `source = fixed`: the propellant tanks (1.07 m³ max) sit inside the cylinder, V = `V_m3 × (1 + margin_fraction)`, and the caps are not counted. The alternatives are `propellant` (the shell is the tank) and `current_shell`. `validate` warns when the design shell is smaller than V. The shell radius is **not free**: it must equal a launch adapter radius, `adapter_radii(cfg)` = `launcher.adapter_diameters_m / 2` (Ariane 6 PLA6 937/1194/1666, User's Manual Issue 2 Rev 0, 5.1 and Table 5.4.1a). `load_config` stops if `shell.R_m` is not one of them or if `shell.R_m`/`L_m` are outside `bounds`. `sweep_geometry` takes every adapter radius, computes L = `length_for_volume`, runs `converge` for every `shell.materials` entry (the same list as the trade-off; a separate `geometry_sweep.materials` is rejected) and each `geometry_sweep.pressurised` case, marks a point infeasible if R, L or t1 break the `bounds`, the fairing or the constraints, and picks the lightest feasible one. With `use_best_geometry`, the best geometry becomes the design; otherwise the design keeps `shell.R_m`/`L_m`.
-- **5.7** penetration depth `t = K m^0.352 v^0.875 rho^0.167` (in g, km/s, g/cm³ → cm), its inverse `critical_diameter`, and impact probability from a cumulative flux CSV (`debris.flux_csv` = `wp5/data/debris_flux.csv`, columns `diameter_m, flux_per_m2_per_yr`; log-log interpolation, Poisson). That file is **not in the repo yet** (it is to come from ORDEM 3.2 / MASTER). `load_flux` returns `None` when the file is missing or empty, so the impact-probability step is skipped without an error.
-- **5.8** (dynamic loading) is qualitative and has no code.
+- **5.7** (meteoroids / debris) and **5.8** (dynamic loading) have no code: 5.7 was removed from the tool, 5.8 is qualitative.
 
-`wp5_design.json → baseline` (material + pressurised) selects **the** design used by every single-design output: mass breakdown, bracket table, WP4 consistency, bounds, sensitivity and debris. `wp5_report.py` turns the result dict into `report_wp5.md` and the console summary.
+`wp5_design.json → baseline` (material + pressurised) selects **the** design used by every single-design output: mass breakdown, bracket table, WP4 consistency, bounds and sensitivity. `print_summary` (end of `wp5_tool.py`) prints the console summary; `summary.json` holds the full result dict.
 
 ### Coordinate frames
 WP5: z is the shell and launch axis, x and y are lateral, and for brackets y is radial (pull-off). WP4: x is the hinge, y is the wall normal, z is in the wall plane.

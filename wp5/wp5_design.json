@@ -43,13 +43,13 @@
   },
 
   "baseline": {
-    "_note": "THE design: the shell used for the mass breakdown, the L-bracket table, the WP4 wall consistency check, the bounds check, the radius sweep, the sensitivity analysis and the debris check. Set it to the trade-off winner once the trade-off is final.",
+    "_note": "THE design: the shell used for the mass breakdown, the L-bracket table, the WP4 wall consistency check, the bounds check, the radius sweep, and the sensitivity analysis. Set it to the trade-off winner once the trade-off is final.",
     "material": "Al7075-T73",
     "pressurised": false
   },
 
   "mission": {
-    "_note": "Mission WHATSAPP (Mercury, electric propulsion) - WP4 report ch. 1. mission_duration_yr is a PLACEHOLDER.",
+    "_note": "Mission WHATSAPP (Mercury, electric propulsion) - WP4 report ch. 1. mission_duration_yr is a PLACEHOLDER (not used by the tool since 5.7 was removed).",
     "name": "Mission WHATSAPP",
     "mission_duration_yr": 5.0
   },
@@ -177,7 +177,7 @@
   },
 
   "geometry_sweep": {
-    "_note": "5.1/5.3: every launch adapter radius (launcher.adapter_diameters_m / 2), with L from the required volume, runs the full mass loop for every shell.materials entry (the same list as the trade-off) and every pressure case listed. Feasible = converged, all margins >= 0, R, L and t1 inside 'bounds' and the checks below. Best = lowest 'objective'. Results: report table, geometry_sweep.png, geometry_sweep.csv.",
+    "_note": "5.1/5.3: every launch adapter radius (launcher.adapter_diameters_m / 2), with L from the required volume, runs the full mass loop for every shell.materials entry (the same list as the trade-off) and every pressure case listed. Feasible = converged, all margins >= 0, R, L and t1 inside 'bounds' and the checks below. Best = lowest 'objective'. Results: console summary, summary.json, geometry_sweep.csv.",
     "enabled": true,
     "pressurised": [false, true],
     "objective": "m_struct_kg",
@@ -274,21 +274,6 @@
     }
   },
 
-  "debris": {
-    "_note": "5.7. PLACEHOLDER particles: pick sizes relevant for YOUR orbit. rho in g/cm3, v in km/s (units of the brief's equation).",
-    "K": 0.7,
-    "_K_note": "t = K m^0.352 v^0.875 rho^0.167 (m in g, v in km/s, rho in g/cm3 -> t in cm). K depends on the TARGET material: VERIFY against the reader. K_by_material overrides K for the baseline wall material.",
-    "K_by_material": {},
-    "particles": [
-      {"name": "OD 1 mm Al sphere",   "d_m": 1.0e-3, "rho_gcm3": 2.70, "v_kms": 8.0},
-      {"name": "OD 0.1 mm Al sphere", "d_m": 1.0e-4, "rho_gcm3": 2.70, "v_kms": 8.0},
-      {"name": "MM 0.1 mm stony",     "d_m": 1.0e-4, "rho_gcm3": 1.00, "v_kms": 17.0}
-    ],
-    "flux_csv": "data/debris_flux.csv",
-    "_flux_note": "Export from NASA ORDEM 3.2 or ESA MASTER: columns diameter_m, flux_per_m2_per_yr (CUMULATIVE, particles >= diameter). The tool interpolates it (log-log) at each particle's critical diameter to get the probability of a penetrating impact.",
-    "exposed_area_m2": null
-  },
-
   "sensitivity": {
     "_note": "+-delta on parameters that cannot be justified from literature (brief 2.1 / 5.6), for the baseline design. Dotted paths into this file.",
     "delta_fraction": 0.20,
@@ -304,7 +289,6 @@
   },
 
   "analysis_options": {
-    "plots": true,
     "output_dir": "results"
   }
 }
