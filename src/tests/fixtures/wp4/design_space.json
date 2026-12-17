@@ -243,5 +243,26 @@
     "galvanic_corrosion": 3
    }
   }
+ },
+ "wp5_interface": {
+  "launch_axis_index": 2,
+  "KQ": 1.25,
+  "KLD": 1.2,
+  "selected_design": {
+   "source": "WP4 test fixture",
+   "lug_material": "Al7075-T6",
+   "fastener_material": "A2-70",
+   "D1_m": 0.024,
+   "w_m": 0.048,
+   "t1_m": 0.0125,
+   "fastener_size": "M6",
+   "rows_per_column": 3,
+   "columns_per_side": 2,
+   "pitch_factor": 2.5,
+   "edge_factor": 1.5,
+   "t2_m": 0.004,
+   "t3_m": 0.005,
+   "expected_mass_per_fitting_kg": 0.3549
+  }
  }
 }

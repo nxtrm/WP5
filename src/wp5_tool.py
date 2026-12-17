@@ -12,17 +12,16 @@ AE2111-I WP5 - main structural shell (same structure as wp4/wp4_tool.py)
   5.6   mass loop until convergence, bounds check, sensitivity analysis,
         material trade-off
 
-Every input lives in wp5_design.json. Shared data (materials, fasteners,
-safety factors, launch loads, solar array mass, trade-off scores) is read from
-the WP4 files; the selected WP4 fitting is evaluated with WP4's own evaluate()
-and re-checked on the WP5 shell. See wp5_config.py.
+Every WP5 input lives in wp5_design.json. Shared data (materials, fasteners,
+safety factors, launch loads, solar array mass, trade-off scores) and the
+selected-fitting evaluation are read from the WP4 JSON snapshot. See wp5_config.py.
 
-Run:  python wp5_tool.py [wp5_design.json] [--out DIR] [--allow-fallback]
+Run:  python wp5_tool.py [wp5_design.json] [--out DIR]
 Outputs: a console summary, and in analysis_options.output_dir summary.json
 (every result), materials.csv, geometry_sweep.csv, tanks.csv (every sized tank)
 and tank_options.csv (best design per tank option). 'baseline' in the JSON
 selects THE design used for every single-design result (breakdown, brackets,
-WP4 re-check, bounds, sensitivity).
+WP4 wall consistency, bounds, sensitivity).
 """
 
 from __future__ import annotations
@@ -40,7 +39,7 @@ import numpy as np
 
 import wp5_tanks as wt
 from wp5_config import (Config, Context, Material, Result, expand, g0, get_path,
-                        load_config, set_path, wp4_recheck_wall)
+                        load_config, set_path)
 
 # ======================================================================================
 # 5.2 Pressure: shell thickness and end caps
@@ -392,7 +391,7 @@ def converge(mat_name: str, pressurised: bool, ctx: Context,
 def cte_mismatch_lug(mat_name: str, ctx: Context) -> float:
     """|alpha_shell - alpha_lug| in 1e-6/K: the WP4 back-up plate is bolted to this shell
     (WP4 used the same criterion with the lug and the wall, 'cte_mismatch_wall')."""
-    lug = ctx.mats[ctx.cfg["wp4"]["lug_material"]]
+    lug = ctx.mats[ctx.wp4["wp4_design"]["lug_material"]]
     return abs(ctx.mats[mat_name]["alpha"] - lug["alpha"]) * 1e6
 
 
@@ -444,25 +443,16 @@ def validate(R: float, L: float, ctx: Context, pressurised: bool = False) -> lis
     return w
 
 
-def wp4_consistency(r: Result, ctx: Context, recheck: Optional[Result]) -> list[str]:
-    """WP4 assumed a wall material and thickness: that wall IS this shell. The selected WP4
-    fitting is re-evaluated with WP4's own code on the WP5 shell (wp4_recheck_wall)."""
+def wp4_consistency(r: Result, ctx: Context) -> list[str]:
+    """Compare the WP5 shell against the wall used for the exported WP4 fitting evaluation."""
     w = []
     wm, wt = ctx.wp4.get("wall_material"), ctx.wp4.get("wall_nominal_thickness_m")
     if wm and wm != r["material"]:
         w.append(f"WP4 assumes wall material {wm}, WP5 baseline shell is {r['material']}")
     if wt and abs(wt - r["t1_m"]) > 1e-4:
         w.append(f"WP4 assumes nominal wall {wt*1e3:.2f} mm, WP5 baseline shell t1 = {r['t1_m']*1e3:.2f} mm")
-    if recheck is None:
-        if w:
-            w.append("WP4 code not linked (summary route) - the WP4 fitting could not be re-checked on the WP5 shell")
-        return w
-    if recheck["error"]:
-        w.append(f"WP4 fitting could not be re-checked on the WP5 shell: {recheck['error']}")
-    elif not recheck["feasible"]:
-        bad = {k: v for k, v in recheck["MS"].items() if v < 0}
-        w.append(f"the selected WP4 fitting FAILS on the WP5 shell ({r['material']}, t1 = {r['t1_m']*1e3:.2f} mm): "
-                 + ", ".join(f"{k} MS = {v:+.3f}" for k, v in bad.items()))
+    if w:
+        w.append("WP4 fitting margins are for the exported WP4 wall and were not recalculated for this WP5 shell")
     return w
 
 
@@ -847,10 +837,6 @@ def print_summary(res: Result, ctx: Context) -> None:
     print(f"\nSensitivity of baseline structure {'+ tank ' if res.get('tanks') else ''}mass ({base['material']}):")
     for r in res["sensitivity"]:
         print(f"  {r['parameter']:<45}{r['low_pct']:+7.2f} %{r['high_pct']:+8.2f} %")
-    if w4["fallbacks_used"]:
-        print("\n  *** PLACEHOLDER WP4 VALUES USED - results are NOT final ***")
-
-
 def json_safe(o: Any) -> Any:
     if isinstance(o, dict):
         return {k: json_safe(v) for k, v in o.items()}
@@ -876,12 +862,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("config", nargs="?",
                     default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "wp5_design.json"))
     ap.add_argument("--out", help="output directory (overrides analysis_options.output_dir)")
-    ap.add_argument("--allow-fallback", action="store_true",
-                    help="use the PLACEHOLDER wp4.fallback values if wp4/config.py or "
-                         "wp4/results/summary.json cannot be used (default: stop)")
     a = ap.parse_args(argv)
 
-    cfg = load_config(a.config, allow_fallback=a.allow_fallback)
+    cfg = load_config(a.config)
     ctx = Context(cfg)
     out_dir = a.out or os.path.join(cfg["base_dir"], cfg["analysis_options"].get("output_dir", "results"))
     os.makedirs(out_dir, exist_ok=True)
@@ -923,9 +906,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                           f"did NOT converge in {len(r['history'])} iterations" for r in results if not r["converged"]]
     base = next(r for r in results if r["material"] == bl["material"] and r["pressurised"] == bl["pressurised"])
     res["baseline"] = base
-    print("Re-checking the selected WP4 fitting on the WP5 baseline shell ...")
-    res["wp4_recheck"] = wp4_recheck_wall(base["material"], base["t1_m"], ctx.mats)
-    res["wp4_consistency"] = wp4_consistency(base, ctx, res["wp4_recheck"])
+    print("Checking the WP5 baseline shell against the saved WP4 fitting evaluation ...")
+    res["wp4_consistency"] = wp4_consistency(base, ctx)
     if tank_rows:
         ts = ctx.tank_set()
         fit = wt.fit_check(ts, base["t1_m"], s["L_m"], ctx)

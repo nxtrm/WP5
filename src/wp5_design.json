@@ -1,45 +1,13 @@
 {
-  "_readme": "Input file for wp5_tool.py (AE2111-I WP5, main structural shell). Same conventions as wp4/design_space.json: SI units, keys starting with '_' are notes and are ignored, ranges are lists or {min, max, step}. Materials, fastener catalogue, safety factors, launch accelerations, solar array mass, trade-off scores and the WP4 fitting (evaluated with WP4's own code) are READ FROM WP4 (see 'wp4'), so they only live in one place. Final WP4: github.com/nxtrm/WP4 + report D03_WP4_5. Values marked PLACEHOLDER must be replaced with your own WP1-3 numbers.",
+  "_readme": "Input file for wp5_tool.py (AE2111-I WP5, main structural shell). Same conventions as wp4/design_space.json: SI units, keys starting with '_' are notes and are ignored, ranges are lists or {min, max, step}. All WP4-owned inputs and the fitting evaluation come from the authoritative wp4-5_interface.json; this file contains WP5 design choices and the path to that snapshot. Final WP4: github.com/nxtrm/WP4 + report D03_WP4_5. Values marked PLACEHOLDER must be replaced with your own WP1-3 numbers.",
 
   "coordinate_system": {
-    "_note": "WP5 frame: z = shell axis = launch axis (positive away from the launch adapter), x and y lateral. WP4 frame (x = hinge, y = wall normal, z = in wall plane) is only used when reading the WP4 load cases; 'wp4.launch_axis_index' says which WP4 axis is the launch axis."
+    "_note": "WP5 frame: z = shell axis = launch axis (positive away from the launch adapter), x and y lateral. The WP4 exporter converts its load frame into axial and lateral accelerations."
   },
 
   "wp4": {
-    "_note": "Paths are relative to this file. design_space.json is always required. If config.py or wp4_tool.py cannot be used the tool STOPS; run with --allow-fallback to use the PLACEHOLDER 'fallback' values instead (each one is listed as a warning in the report).",
-    "config_path": "../wp4/design_space.json",
-    "config_module": "../wp4/config.py",
-    "tool_module": "../wp4/wp4_tool.py",
-    "summary_path": "../wp4/results/summary.json",
-    "_summary_note": "Only used when 'selected_design' is removed: then the lightest 'lug_material' design of the last WP4 sweep is taken. The final WP4 design_space.json is set to the M2 '108 bolts' study (report 6.4), so its summary is NOT the selected design.",
-    "lug_material": "Al7075-T6",
-    "selected_design": {
-      "source": "WP4 report D03, Table 6.2 (final attachment design)",
-      "lug_material": "Al7075-T6",
-      "fastener_material": "A2-70",
-      "D1_m": 0.024,
-      "w_m": 0.048,
-      "t1_m": 0.0125,
-      "fastener_size": "M6",
-      "rows_per_column": 3,
-      "columns_per_side": 2,
-      "pitch_factor": 2.5,
-      "edge_factor": 1.5,
-      "t2_m": 0.004,
-      "t3_m": 0.005,
-      "expected_mass_per_fitting_kg": 0.3549
-    },
-    "_selected_note": "Evaluated with wp4_tool.evaluate() at every run (mass, margins of safety, feasibility). expected_mass_per_fitting_kg = report value: a warning is printed if WP4's code gives something else.",
-    "use_wp4_launch_loads": true,
-    "launch_axis_index": 2,
-    "_launch_note": "n_axial = max |accel_g[launch_axis_index]|, n_lateral = max |accel_g of the other two axes| over the WP4 load cases that use accel_g (LC1 launch cases).",
-    "fallback": {
-      "_note": "PLACEHOLDERS, only used with --allow-fallback. resultant_N must be a LIMIT load (no safety factor).",
-      "resultant_N": 2326.3,
-      "mass_per_fitting_kg": 0.3549,
-      "n_axial_g": 6.0,
-      "n_lateral_g": 2.5
-    }
+    "_note": "WP4-owned data is read from the generated snapshot. Generate/update it with `python wp4/export_wp5.py`.",
+    "interface_path": "../wp4-5_interface.json"
   },
 
   "baseline": {
@@ -64,10 +32,8 @@
   },
 
   "launcher": {
-    "_note": "WP4 report Table 2.4: Ariane 6 / Falcon 9 envelope, adopted -6.0 to +2.5 g longitudinal and 2.5 g lateral (accelerations are read from the WP4 load cases). Fairing sizes are PLACEHOLDERS.",
+    "_note": "Launch accelerations are read from the WP4 interface snapshot. Fairing sizes are PLACEHOLDERS.",
     "name": "Ariane 6 / Falcon 9 envelope",
-    "n_axial_g": 6.0,
-    "n_lateral_g": 2.5,
     "adapter_diameters_m": [0.937, 1.194, 1.666],
     "_adapter_source": "Ariane 6 User's Manual, Issue 2 Revision 0, Arianespace, March 2021: section 5.1 (p. 5-1), 'Off-the-shelf adapters, with separation interface diameter of 937 mm, 1,194 mm, 1,663 mm (TBC) and 1,666 mm are available', and Table 5.4.1a (standard adapters PLA6 937, PLA6 1194, PLA6 1666, clamp-band separation). https://ariane.group/app/uploads/sites/4/2024/10/Mua-6_Issue-2_Revision-0_March-2021.pdf",
     "_adapter_note": "5.1/5.3: the cylindrical shell sits directly on the adapter's separation ring, so R = adapter diameter / 2 (0.4685, 0.597, 0.833 m). The 1,663 mm (TBC) ring is left out: it is 3 mm from the 1,666 mm one and not confirmed. The 1,780 mm launcher interface (LVA upper ring, manual 5.4) is not a spacecraft adapter. The geometry sweep tries only these radii, and shell.R_m must be one of them.",
@@ -76,10 +42,8 @@
   },
 
   "safety_factors": {
-    "_note": "model_factor (KM), project_factor (KP), local_design_factor and FOSY are taken from WP4. WP4 folds KQ into local_design_factor (1.5 = KQ 1.25 x KLD 1.2, WP4 report Table 3.1), so KQ and KLD are listed here separately; the tool checks KQ x KLD = WP4 local_design_factor.",
-    "KQ": 1.25,
-    "KLD": 1.2,
-    "_factor_use": "DLL = KQ KM KP = 1.725. Joints (L-brackets, bolts, local wall) use the WP4 factor FOSY KLD DLL = 2.588. Global shell buckling uses FOS_buckling x DLL (KLD is a local factor for joints and is not applied to the shell unless apply_KLD_to_shell = true).",
+    "_note": "WP4 safety factors, including KQ and KLD, are loaded from the WP4 interface snapshot.",
+    "_factor_use": "DLL = KQ KM KP. Joints (L-brackets, bolts, local wall) use FOSY KLD DLL. Global shell buckling uses FOS_buckling x DLL (KLD is a local factor for joints and is not applied to the shell unless apply_KLD_to_shell = true).",
     "apply_KLD_to_shell": false,
     "FOS_buckling": 1.25,
     "pressure_factor": 1.5,
@@ -128,7 +92,7 @@
     "t_min_gauge_m": 0.8e-3,
     "t_step_m": 0.1e-3,
     "_t_note": "STRUCT L86 (0.8 mm minimum machined wall, assumption) and rows 118 (rounded up to 0.1 mm).",
-    "extra_mass_per_tank_kg": 0.0,
+    "extra_mass_per_tank_kg": 1.0,
     "_extra_note": "Mass every tank costs besides its shell: bosses, mounting ring, valves, lines, sensors. 0 = as in the WP2 sheet, which makes a design with many tanks look too good. PLACEHOLDER: fill in a PROPS value before fixing the number of tanks.",
     "r_ratio": {"min": 0.50, "max": 0.95, "step": 0.05},
     "_r_ratio_note": "Cylinder radius / radius of the sphere with the same volume. 0.5 gives L_cyl / D = 4.7, 0.95 almost a sphere. The sphere (1.0) is always included through 'shapes'.",
@@ -235,7 +199,7 @@
     },
     "scale_panels_with_L": true,
     "_scale_note": "true: deck heights z_m scale with L / shell.L_m, so the decks stay inside every candidate shell.",
-    "use_best_geometry": false,
+    "use_best_geometry": true,
     "_use_best_note": "false: the sweep only ranks the geometries, the design keeps shell.R_m / L_m. true: the best geometry for the baseline case becomes the design (used for every single-design result)."
   },
 

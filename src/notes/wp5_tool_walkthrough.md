@@ -7,18 +7,19 @@ are in `wp5_config.py`. There is no report or figure generation: results go to t
 
 ## Run it
 
-From the repository root:
+From the repository root, refresh the WP4 data snapshot when WP4 inputs or code have changed,
+then run WP5:
 
 ```powershell
-python wp5/wp5_tool.py
+python wp4/export_wp5.py
+python src/wp5_tool.py
 ```
 
-WP5 calls the WP4 code directly (`wp4/config.py` and `wp4/wp4_tool.py`), so WP4 does not have
-to be run first. Run `wp4/wp4_tool.py` only to reproduce the WP4 sweep itself.
+WP5 reads `wp4-5_interface.json` and does not import WP4. The exporter evaluates the selected
+fitting using WP4's own code without running its full design-space sweep.
 
-The WP5 command accepts an optional design JSON path, `--out DIR` to override the output
-directory and `--allow-fallback` to permit explicitly
-marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cannot be used). Without a config path, it uses `wp5/wp5_design.json`.
+The WP5 command accepts an optional design JSON path and `--out DIR` to override the output
+directory. Without a config path, it uses `src/wp5_design.json`.
 
 ## One run, step by step
 
@@ -26,20 +27,17 @@ marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cann
    command-line options. The output folder defaults to the `analysis_options.output_dir`
    value in the config, relative to that config file.
 
-2. **Load and resolve the inputs.** `load_config()` in `wp5_config.py` reads the JSON and
-   removes keys beginning with `_` (they are explanatory notes). It resolves the WP4
-   paths relative to the design JSON, then `link_wp4()` imports WP4's design data and
-   evaluates the selected WP4 fitting (`wp4.selected_design`, report Table 6.2) with WP4's
-   own `wp4_tool.evaluate()`. WP5 uses WP4's materials, fasteners, shared safety factors, launch
-   accelerations, solar-array/RTG mass, fitting mass, and interface load. WP5-specific
-   choices and layout live in `wp5_design.json`.
+2. **Load and resolve the inputs.** `load_config()` in `wp5_config.py` reads the design JSON
+   and WP4 snapshot, removing keys beginning with `_` (explanatory notes). The snapshot
+   contains WP4's materials, fasteners, shared safety factors, launch accelerations,
+   solar-array/RTG mass, fitting mass and evaluation, trade-off data, and interface load.
+   WP5-specific choices and layout live in `wp5_design.json`.
 
-3. **Handle missing WP4 data and validate.** Required WP4 design data must be present.
-   If WP4's load-building module (`config.py`) or `wp4_tool.py` cannot be used, the default is to
-   stop with an error. With `--allow-fallback`, configured placeholder values may be
-   substituted; each substitution is recorded as a warning and the report is marked
-   **NOT FOR SUBMISSION**. The loader also checks material names, fastener sizes,
-   baseline selection, and trade-off weights before calculations begin.
+3. **Handle missing WP4 data and validate.** The snapshot is required and must use the
+   supported schema. Missing required WP4 inputs stop loading; WP5 uses the exported
+   values directly rather than comparing them with duplicate values in its design file.
+   The loader checks WP5 material names, fastener sizes, baseline selection, and that
+   each WP5 trade-off criterion has an exported weight before calculations begin.
 
 4. **Build the calculation context.** `Context` holds the resolved materials, fastener
    catalogue, load factors, launch accelerations, and WP4 data. It also provides helper
@@ -107,8 +105,9 @@ marked placeholder WP4 values (only if `wp4/config.py` or `wp4/wp4_tool.py` cann
 
 - Change geometry, loads, materials to compare, panel layout, assumptions, and analysis
   options in `wp5_design.json`.
-- Shared WP4-owned data should be changed in the WP4 files, not duplicated in WP5.
+- Shared WP4-owned data should be changed in the WP4 files, then refreshed with
+  `python wp4/export_wp5.py`.
 - Change calculation logic in `wp5_tool.py`; change input linking and validation in
   `wp5_config.py`; change the console summary in `print_summary()`.
-- Run the focused suite with `python -m pytest wp5/tests`. The tests use fixture WP4
-  files, so they do not depend on generated real WP4 results.
+- Run the suite with `python -m pytest src/tests`. The tests use fixture WP4 JSON data,
+  so they do not depend on generated real WP4 results.

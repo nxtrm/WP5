@@ -1,0 +1,367 @@
+{
+  "materials": {
+    "Al7075-T6": {
+      "E": 71700000000.0,
+      "Fty": 503000000.0,
+      "Ftu": 572000000.0,
+      "F_bry": 814000000.0,
+      "density": 2810,
+      "alpha": 2.36e-05,
+      "kt_curve": 1
+    },
+    "Al7075-T73": {
+      "E": 71000000000.0,
+      "Fty": 386000000.0,
+      "Ftu": 462000000.0,
+      "F_bry": 627000000.0,
+      "density": 2810,
+      "alpha": 2.36e-05,
+      "kt_curve": 1
+    },
+    "Al2014-T6": {
+      "E": 72400000000.0,
+      "Fty": 414000000.0,
+      "Ftu": 483000000.0,
+      "F_bry": 689000000.0,
+      "density": 2800,
+      "alpha": 2.3e-05,
+      "kt_curve": 1
+    },
+    "Steel4130": {
+      "E": 205000000000.0,
+      "Fty": 517000000.0,
+      "Ftu": 655000000.0,
+      "F_bry": 889000000.0,
+      "density": 7850,
+      "alpha": 1.22e-05,
+      "kt_curve": 1
+    },
+    "Steel8630": {
+      "E": 205000000000.0,
+      "Fty": 517000000.0,
+      "Ftu": 655000000.0,
+      "F_bry": 889000000.0,
+      "density": 7850,
+      "alpha": 1.22e-05,
+      "kt_curve": 1
+    },
+    "Al2024-T4_Ext": {
+      "E": 73100000000.0,
+      "Fty": 303000000.0,
+      "Ftu": 414000000.0,
+      "F_bry": 524000000.0,
+      "density": 2780,
+      "alpha": 2.32e-05,
+      "kt_curve": 3
+    },
+    "Al2024-T3": {
+      "E": 73100000000.0,
+      "Fty": 345000000.0,
+      "Ftu": 483000000.0,
+      "F_bry": 607000000.0,
+      "density": 2780,
+      "alpha": 2.32e-05,
+      "kt_curve": 4
+    },
+    "Al6061-T6": {
+      "E": 68900000000.0,
+      "Fty": 276000000.0,
+      "Ftu": 310000000.0,
+      "F_bry": 386000000.0,
+      "density": 2700,
+      "alpha": 2.36e-05,
+      "kt_curve": 4
+    },
+    "Ti6Al4V": {
+      "E": 113800000000.0,
+      "Fty": 880000000.0,
+      "Ftu": 950000000.0,
+      "F_bry": 1350000000.0,
+      "density": 4430,
+      "alpha": 8.6e-06,
+      "kt_curve": 1
+    },
+    "AZ91C-T6": {
+      "E": 44800000000.0,
+      "Fty": 110000000.0,
+      "Ftu": 234000000.0,
+      "F_bry": 310000000.0,
+      "density": 1810,
+      "alpha": 2.6e-05,
+      "kt_curve": 7
+    },
+    "Al356-T6": {
+      "E": 72400000000.0,
+      "Fty": 165000000.0,
+      "Ftu": 228000000.0,
+      "F_bry": 331000000.0,
+      "density": 2680,
+      "alpha": 2.15e-05,
+      "kt_curve": 7
+    },
+    "A286": {
+      "E": 201000000000.0,
+      "Fty": 827000000.0,
+      "Ftu": 1103000000.0,
+      "F_bry": null,
+      "density": 7940,
+      "alpha": 1.65e-05,
+      "kt_curve": null
+    },
+    "A2-70": {
+      "E": 193000000000.0,
+      "Fty": 450000000.0,
+      "Ftu": 700000000.0,
+      "F_bry": null,
+      "density": 7900,
+      "alpha": 1.73e-05,
+      "kt_curve": null
+    }
+  },
+  "fasteners": {
+    "head_type": "hexagon",
+    "engagement": "nut",
+    "A_sm": "nominal",
+    "catalogue": {
+      "M2": {
+        "d": 0.002,
+        "d3": 0.001509,
+        "hole": 0.0024,
+        "dw_hex": 0.00307,
+        "dk_socket": 0.0038,
+        "k_hex": 0.0014,
+        "k_socket": 0.002,
+        "m_nut": 0.0016
+      },
+      "M3": {
+        "d": 0.003,
+        "d3": 0.002387,
+        "hole": 0.0034,
+        "dw_hex": 0.00457,
+        "dk_socket": 0.0055,
+        "k_hex": 0.002,
+        "k_socket": 0.003,
+        "m_nut": 0.0024
+      },
+      "M4": {
+        "d": 0.004,
+        "d3": 0.003141,
+        "hole": 0.0045,
+        "dw_hex": 0.00588,
+        "dk_socket": 0.007,
+        "k_hex": 0.0028,
+        "k_socket": 0.004,
+        "m_nut": 0.0032
+      },
+      "M5": {
+        "d": 0.005,
+        "d3": 0.004019,
+        "hole": 0.0055,
+        "dw_hex": 0.00688,
+        "dk_socket": 0.0085,
+        "k_hex": 0.0035,
+        "k_socket": 0.005,
+        "m_nut": 0.0047
+      },
+      "M6": {
+        "d": 0.006,
+        "d3": 0.004773,
+        "hole": 0.0066,
+        "dw_hex": 0.00888,
+        "dk_socket": 0.01,
+        "k_hex": 0.004,
+        "k_socket": 0.006,
+        "m_nut": 0.0052
+      },
+      "M8": {
+        "d": 0.008,
+        "d3": 0.006466,
+        "hole": 0.009,
+        "dw_hex": 0.01163,
+        "dk_socket": 0.013,
+        "k_hex": 0.0053,
+        "k_socket": 0.008,
+        "m_nut": 0.0068
+      },
+      "M10": {
+        "d": 0.01,
+        "d3": 0.00816,
+        "hole": 0.011,
+        "dw_hex": 0.01463,
+        "dk_socket": 0.016,
+        "k_hex": 0.0064,
+        "k_socket": 0.01,
+        "m_nut": 0.0084
+      },
+      "M12": {
+        "d": 0.012,
+        "d3": 0.009853,
+        "hole": 0.0135,
+        "dw_hex": 0.01663,
+        "dk_socket": 0.018,
+        "k_hex": 0.0075,
+        "k_socket": 0.012,
+        "m_nut": 0.0108
+      }
+    }
+  },
+  "safety_factors": {
+    "model_factor": 1.2,
+    "project_factor": 1.15,
+    "local_design_factor": 1.5,
+    "FOSY": 1.25,
+    "thermal_load_factor": 1.0,
+    "KQ": 1.25,
+    "KLD": 1.2
+  },
+  "analysis_options": {
+    "pull_through_shear_diameter": "Dfo",
+    "pull_through_criterion": "shear"
+  },
+  "wall": {
+    "material": "Al7075-T73",
+    "nominal_thickness_m": 0.00212,
+    "count_local_reinforcement_mass": true
+  },
+  "loads": {
+    "system_mass_kg": 36.495,
+    "n_fittings": 1
+  },
+  "launch": {
+    "launch_axis_index": 2,
+    "n_axial_g": 6.0,
+    "n_lateral_g": 2.500000519705746
+  },
+  "interface_load": {
+    "resultant_N": 2326.30906791324,
+    "resultant_case": "LC1_launch_theta15 [+Fx +Fy +Fz +Mx +My +Mz]",
+    "n_load_vectors": 374,
+    "F1_max_N": 0.0
+  },
+  "tradeoff": {
+    "criteria": {
+      "mass": {
+        "weight": 0.55,
+        "kind": "quantitative",
+        "key": "total_mass_kg",
+        "better": "lower"
+      },
+      "cte_mismatch": {
+        "weight": 0.15,
+        "kind": "quantitative",
+        "key": "cte_mismatch_wall",
+        "better": "lower"
+      },
+      "cost": {
+        "weight": 0.1,
+        "kind": "qualitative"
+      },
+      "manufacturability": {
+        "weight": 0.15,
+        "kind": "qualitative"
+      },
+      "galvanic_corrosion": {
+        "weight": 0.05,
+        "kind": "qualitative"
+      }
+    },
+    "qualitative_scores": {
+      "Al7075-T6": {
+        "cost": 3.8,
+        "manufacturability": 5,
+        "galvanic_corrosion": 5
+      },
+      "Al7075-T73": {
+        "cost": 3.8,
+        "manufacturability": 5,
+        "galvanic_corrosion": 5
+      },
+      "Al2014-T6": {
+        "cost": 3.8,
+        "manufacturability": 4.1,
+        "galvanic_corrosion": 4
+      },
+      "Al2024-T3": {
+        "cost": 3.8,
+        "manufacturability": 4.1,
+        "galvanic_corrosion": 4
+      },
+      "Al2024-T4_Ext": {
+        "cost": 3.8,
+        "manufacturability": 4.1,
+        "galvanic_corrosion": 4
+      },
+      "Al6061-T6": {
+        "cost": 3.8,
+        "manufacturability": 5,
+        "galvanic_corrosion": 5
+      },
+      "Steel4130": {
+        "cost": 5,
+        "manufacturability": 3.4,
+        "galvanic_corrosion": 2
+      },
+      "Steel8630": {
+        "cost": 5,
+        "manufacturability": 3.4,
+        "galvanic_corrosion": 2
+      },
+      "AZ91C-T6": {
+        "cost": 3,
+        "manufacturability": 2,
+        "galvanic_corrosion": 1
+      },
+      "Al356-T6": {
+        "cost": 3.8,
+        "manufacturability": 3,
+        "galvanic_corrosion": 4
+      },
+      "Ti6Al4V": {
+        "cost": 2,
+        "manufacturability": 1,
+        "galvanic_corrosion": 3
+      }
+    }
+  },
+  "selected_design": {
+    "source": "WP4 report D03, Table 6.2 (final attachment design)",
+    "lug_material": "Al7075-T6",
+    "fastener_material": "A2-70",
+    "D1_m": 0.024,
+    "w_m": 0.048,
+    "t1_m": 0.0125,
+    "fastener_size": "M6",
+    "rows_per_column": 3,
+    "columns_per_side": 2,
+    "pitch_factor": 2.5,
+    "edge_factor": 1.5,
+    "t2_m": 0.004,
+    "t3_m": 0.005,
+    "expected_mass_per_fitting_kg": 0.3549
+  },
+  "selected_design_source": "WP4 report D03, Table 6.2 (final attachment design)",
+  "evaluation": {
+    "mass_per_fitting_kg": 0.3549424836540069,
+    "mass_breakdown_kg": {
+      "flanges": 0.16666035128371434,
+      "backplate": 0.057430292993604685,
+      "fasteners": 0.08617958337668782,
+      "wall_local": 0.04467225600000001,
+      "per_fitting": 0.3549424836540069,
+      "total": 0.3549424836540069
+    },
+    "MS": {
+      "lug_oblique": 1.10495212064514,
+      "lug_bending": 0.000605852090369341,
+      "bp_bearing": 4.714134301627918,
+      "bp_bearing_thermal": 0.2749741243411241,
+      "bp_pull_through": 0.08072287677572265,
+      "wall_bearing": 4.501784716094448,
+      "wall_bearing_thermal": 0.31973658943140437,
+      "wall_pull_through": 0.03667751102243777
+    },
+    "min_MS": 0.000605852090369341,
+    "feasible": true,
+    "warnings": []
+  }
+}

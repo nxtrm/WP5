@@ -26,13 +26,60 @@ FIX = os.path.join(HERE, "fixtures", "wp4")
 
 
 def write_design(tmp_path, **wp4_paths) -> str:
-    """Copy wp5_design.json into tmp_path with the wp4 paths pointing at the fixtures."""
+    """Write a WP4 JSON snapshot fixture and point the copied WP5 config at it."""
     with open(os.path.join(WP5, "wp5_design.json")) as f:
         d = json.load(f)
-    d["wp4"].update(config_path=os.path.join(FIX, "design_space.json"),
-                    config_module=os.path.join(FIX, "config.py"),
-                    tool_module=os.path.join(FIX, "wp4_tool.py"),
-                    summary_path=os.path.join(FIX, "results", "summary.json"))
+    with open(os.path.join(FIX, "design_space.json")) as f:
+        shared = json.load(f)
+    wp4_values = shared["wp5_interface"]
+    selected = wp4_values["selected_design"]
+    wall_mass = ((selected["t3_m"] - shared["wall"]["nominal_thickness_m"])
+                 * 0.115 * selected["w_m"] * shared["materials"]["Al7075-T73"]["density"])
+    interface = {
+        "schema_version": 2,
+        "materials": shared["materials"],
+        "fasteners": shared["fasteners"],
+        "safety_factors": dict(shared["safety_factors"], KQ=wp4_values["KQ"], KLD=wp4_values["KLD"]),
+        "analysis_options": {
+            "pull_through_shear_diameter": "Dfo",
+            "pull_through_criterion": "shear",
+        },
+        "wall": shared["wall"],
+        "loads": {"system_mass_kg": shared["loads"]["system_mass_kg"],
+                  "n_fittings": shared["loads"]["n_fittings"]},
+        "launch": {
+            "launch_axis_index": wp4_values["launch_axis_index"],
+            "n_axial_g": 6.0,
+            "n_lateral_g": math.hypot(1.0, 1.5),
+        },
+        "interface_load": {
+            "resultant_N": math.sqrt(1000**2 + 1500**2 + 2000**2),
+            "resultant_case": "LC1",
+            "n_load_vectors": 2,
+            "F1_max_N": 800.0,
+        },
+        "tradeoff": shared["tradeoff"],
+        "selected_design": selected,
+        "selected_design_source": selected["source"],
+        "evaluation": {
+            "mass_per_fitting_kg": 0.1667 + 0.0574 + 0.0862 + wall_mass,
+            "mass_breakdown_kg": {
+                "flanges": 0.1667, "backplate": 0.0574, "fasteners": 0.0862,
+                "wall_local": wall_mass,
+            },
+            "MS": {
+                "lug_oblique": 1.105, "lug_bending": 0.001, "bp_bearing": 4.7,
+                "bp_bearing_thermal": 0.275, "bp_pull_through": 0.081,
+                "wall_bearing": 4.5, "wall_bearing_thermal": 0.0, "wall_pull_through": 0.0,
+            },
+            "min_MS": 0.0,
+            "feasible": True,
+            "warnings": [],
+        },
+    }
+    interface_path = tmp_path / "wp4_interface.json"
+    interface_path.write_text(json.dumps(interface))
+    d["wp4"]["interface_path"] = str(interface_path)
     d["wp4"].update(wp4_paths)
     p = tmp_path / "wp5_design.json"
     p.write_text(json.dumps(d))
@@ -49,52 +96,49 @@ def ctx(cfg):
     return C.Context(cfg)
 
 
-# --------------------------------------------------------------------------- WP4 link
+# --------------------------------------------------------------------------- WP4 JSON interface
 
-def test_wp4_link_reads_all_values(cfg):
+def test_wp4_json_snapshot_supplies_all_values(cfg):
     w = cfg["wp4_resolved"]
-    assert w["fallbacks_used"] == []
     # final WP4 format: 6 load columns, only the 3 forces count for the resultant
     assert w["resultant_N"] == pytest.approx(math.sqrt(1000**2 + 1500**2 + 2000**2))
     assert w["resultant_case"] == "LC1"
     assert w["F1_max_N"] == 800.0                       # (name, F1, F2) triples
+    assert w["launch_axis_index"] == 2
     assert cfg["launcher"]["n_axial_g"] == 6.0          # accel_g[2]
     assert cfg["launcher"]["n_lateral_g"] == pytest.approx(math.hypot(1.0, 1.5))
 
 
-def test_selected_design_is_evaluated_with_wp4_code(cfg):
-    """The fitting mass comes from wp4_tool.evaluate() on wp4.selected_design, not summary.json."""
+def test_selected_design_evaluation_is_read_from_snapshot(cfg):
     w = cfg["wp4_resolved"]
-    d = cfg["wp4"]["selected_design"]
-    m_wall = (d["t3_m"] - 0.00212) * 0.115 * d["w_m"] * 2810          # stub: local wall reinforcement
-    assert w["mass_per_fitting_kg"] == pytest.approx(0.1667 + 0.0574 + 0.0862 + m_wall)
+    assert w["mass_per_fitting_kg"] == pytest.approx(sum(w["wp4_mass_breakdown_kg"].values()))
     assert w["wp4_feasible"] is True
     assert w["wp4_design"]["fastener_size"] == "M6"
     assert not any("report states" in x for x in cfg["load_warnings"])  # stub mass ~ report 354.9 g
 
 
-def test_summary_route_still_works(tmp_path):
+def test_snapshot_values_are_used_without_comparison_to_wp5_config(tmp_path):
     p = write_design(tmp_path)
     d = json.loads(open(p).read())
-    del d["wp4"]["selected_design"]
-    open(p, "w").write(json.dumps(d))
-    w = C.load_config(p)["wp4_resolved"]
-    assert w["mass_per_fitting_kg"] == 0.120
-    assert w["wp4_min_MS"] == 0.1                       # None entries skipped
-
-
-def test_mass_differing_from_report_is_flagged(tmp_path):
-    p = write_design(tmp_path)
-    d = json.loads(open(p).read())
-    d["wp4"]["selected_design"]["expected_mass_per_fitting_kg"] = 0.2
+    interface_path = d["wp4"]["interface_path"]
+    interface = json.loads(open(interface_path).read())
+    interface["selected_design"]["t1_m"] = 0.007
+    interface["evaluation"]["mass_per_fitting_kg"] = 0.987
+    interface["evaluation"]["min_MS"] = -0.5
+    interface["evaluation"]["feasible"] = False
+    open(interface_path, "w").write(json.dumps(interface))
     open(p, "w").write(json.dumps(d))
     cfg = C.load_config(p)
-    assert any("report states" in x for x in cfg["load_warnings"])
+    w = cfg["wp4_resolved"]
+    assert w["wp4_design"]["t1_m"] == 0.007
+    assert w["mass_per_fitting_kg"] == 0.987
+    assert w["wp4_min_MS"] == -0.5
+    assert w["wp4_feasible"] is False
 
 
-def test_missing_wp4_tool_stops_by_default(tmp_path):
-    with pytest.raises(SystemExit, match="--allow-fallback"):
-        C.load_config(write_design(tmp_path, tool_module="does_not_exist.py"))
+def test_missing_wp4_snapshot_stops_by_default(tmp_path):
+    with pytest.raises(SystemExit, match="WP4 interface JSON"):
+        C.load_config(write_design(tmp_path, interface_path="missing.json"))
 
 
 def test_safety_factors_match_wp4_report(ctx):
@@ -102,51 +146,39 @@ def test_safety_factors_match_wp4_report(ctx):
     assert ctx.DLL == pytest.approx(1.725)
     assert ctx.SF == pytest.approx(2.5875)
     assert ctx.SF_buckling == pytest.approx(1.725 * 1.25)
-    assert not any("KQ x KLD" in x for x in ctx.cfg["load_warnings"])
+    assert ctx.cfg["safety_factors"]["KQ"] == pytest.approx(1.25)
+    assert ctx.cfg["safety_factors"]["KLD"] == pytest.approx(1.2)
 
 
 def test_tradeoff_uses_wp4_scores_and_weights(cfg):
+    assert cfg["tradeoff"]["criteria"]["mass"]["weight"] == pytest.approx(0.55)
     assert cfg["tradeoff_scores"]["Al7075-T73"]["cost"] == 3.8          # from WP4
     assert cfg["tradeoff_scores"]["AlLi2195-T8"]["cost"] == 1.2         # WP5-only material
-    assert not any("trade-off weights" in x for x in cfg["load_warnings"])
 
 
-def test_wp4_fitting_rechecked_on_shell(ctx):
-    same = C.wp4_recheck_wall("Al7075-T73", 0.00212, ctx.mats)
-    assert same["error"] is None and same["feasible"]
-    weak = C.wp4_recheck_wall("MgAZ31B-H24", 0.002, ctx.mats)          # F_bry 330 MPa < 475 MPa
-    assert not weak["feasible"] and weak["MS"]["wall_bearing_thermal"] < 0
-    msgs = T.wp4_consistency(dict(material="MgAZ31B-H24", t1_m=0.002), ctx, weak)
-    assert any("FAILS on the WP5 shell" in m for m in msgs)
-    mats = dict(ctx.mats, NoFty=dict(ctx.mats["Al7075-T73"], Fty=None))
-    no_fty = C.wp4_recheck_wall("NoFty", 0.002, mats)                    # no Fty -> cannot check
-    assert no_fty["error"]
+def test_different_wp5_wall_is_flagged_without_live_wp4_recheck(cfg):
+    r = dict(material="MgAZ31B-H24", t1_m=0.002)
+    msgs = T.wp4_consistency(r, C.Context(cfg))
+    assert any("assumes wall material" in m for m in msgs)
+    assert any("were not recalculated" in m for m in msgs)
 
 
-def test_missing_wp4_module_stops_by_default(tmp_path):
-    p = write_design(tmp_path, config_module="does_not_exist.py")
-    with pytest.raises(SystemExit, match="--allow-fallback"):
+def test_missing_launch_values_are_required(tmp_path):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    interface_path = d["wp4"]["interface_path"]
+    interface = json.loads(open(interface_path).read())
+    del interface["launch"]
+    open(interface_path, "w").write(json.dumps(interface))
+    with pytest.raises(SystemExit, match="launch.n_axial_g"):
         C.load_config(p)
 
 
-def test_missing_wp4_module_with_fallback_is_flagged(tmp_path):
-    p = write_design(tmp_path, config_module="does_not_exist.py")
-    cfg = C.load_config(p, allow_fallback=True)
-    w = cfg["wp4_resolved"]
-    assert w["resultant_N"] == cfg["wp4"]["fallback"]["resultant_N"]
-    assert len(w["fallbacks_used"]) == 1
-    assert any("PLACEHOLDER" in x for x in cfg["load_warnings"])
-
-
-@pytest.mark.parametrize("summary", [{}, {"Al7075-T6": {"top": []}}])
-def test_unusable_wp4_summary_stops(tmp_path, summary):
-    s = tmp_path / "summary.json"
-    s.write_text(json.dumps(summary))
-    p = write_design(tmp_path, summary_path=str(s))
+def test_invalid_wp4_snapshot_schema_stops(tmp_path):
+    p = write_design(tmp_path)
     d = json.loads(open(p).read())
-    del d["wp4"]["selected_design"]                     # summary route
-    open(p, "w").write(json.dumps(d))
-    with pytest.raises(SystemExit, match="lug material"):
+    open(d["wp4"]["interface_path"], "w").write(json.dumps({"schema_version": 1}))
+    with pytest.raises(SystemExit, match="schema_version"):
         C.load_config(p)
 
 
@@ -391,6 +423,5 @@ def test_main_writes_all_outputs(tmp_path, capsys):
     assert not list(out.glob("*.png")) and not list(out.glob("*.md"))   # no figures, no report
     s = json.loads((out / "summary.json").read_text())
     assert s["baseline"]["material"] == json.load(open(os.path.join(WP5, "wp5_design.json")))["baseline"]["material"]
-    assert s["wp4"]["fallbacks_used"] == []
     console = capsys.readouterr().out
-    assert "Trade-off" in console and "PLACEHOLDER WP4" not in console
+    assert "Trade-off" in console

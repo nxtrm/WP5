@@ -5,6 +5,8 @@ __pycache__/
 .pytest_cache/
 venv/
 .pytest_cache/
+.vscode/
+src/results/
 
 # Generated outputs (rerun the tools to recreate them)
 wp4/results/
