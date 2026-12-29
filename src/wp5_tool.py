@@ -837,6 +837,8 @@ def print_summary(res: Result, ctx: Context) -> None:
     print(f"\nSensitivity of baseline structure {'+ tank ' if res.get('tanks') else ''}mass ({base['material']}):")
     for r in res["sensitivity"]:
         print(f"  {r['parameter']:<45}{r['low_pct']:+7.2f} %{r['high_pct']:+8.2f} %")
+
+        
 def json_safe(o: Any) -> Any:
     if isinstance(o, dict):
         return {k: json_safe(v) for k, v in o.items()}
