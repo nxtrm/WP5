@@ -143,10 +143,29 @@ def sandwich_mass_per_m2(ctx: Context) -> float:
     return faces + s["t_core_m"] * s["rho_core"]
 
 
+def sandwich_thickness(ctx: Context) -> float:
+    s = ctx.cfg["sandwich"]
+    return s["t_core_m"] + 2 * s["n_layers_per_face"] * s["t_layer_m"]
+
+
+def closing_panels(ctx: Context) -> list[Result]:
+    """One closing panel per closed side between each pair of neighbouring decks (5.1). A panel on
+    side +-x spans the deck depth, one on side +-y the deck width (mean of the two decks)."""
+    decks = sorted(ctx.panels(), key=lambda p: p["z_m"])
+    out = []
+    for lo, hi in zip(decks, decks[1:]):
+        for side in ctx.cfg["closing_panels"]["closed_sides"]:
+            key = "depth_m" if side[1] == "x" else "width_m"
+            out.append(dict(name=f"{side} {lo['name']} - {hi['name']}", carried_by=[lo["name"], hi["name"]],
+                            area_m2=(lo[key] + hi[key]) / 2 * (hi["z_m"] - lo["z_m"])))
+    return out
+
+
 def panel_masses(R: float, ctx: Context) -> tuple[dict[str, float], dict[str, float]]:
+    """Transverse panels are rectangles around the shell, with a circular hole of radius R for it (5.1)."""
     q = sandwich_mass_per_m2(ctx)
-    trans = {p["name"]: q * math.pi * R ** 2 * (1 - p["cutout_fraction"]) for p in ctx.panels()}
-    closing = {c["name"]: q * c["area_m2"] for c in ctx.cfg["closing_panels"]["list"]}
+    trans = {p["name"]: q * max(p["width_m"] * p["depth_m"] - math.pi * R ** 2, 0.0) for p in ctx.panels()}
+    closing = {c["name"]: q * c["area_m2"] for c in closing_panels(ctx)}
     return trans, closing
 
 
@@ -161,9 +180,8 @@ def tank_attachments(ctx: Context) -> tuple[Result, list[Result]]:
     rows = []
     for n in ta["n_options"]:
         F_att = m_max * g0 * math.hypot(ctx.n_axial, ctx.n_lateral) / n     # step 2
-        ratio = F_wp4 / F_att if ta["use_brief_ratio_literally"] else F_att / F_wp4   # step 3
-        m_all = sum(k * n * ctx.tank_attachment_mass(m, n) for _, k, m in groups)     # steps 4-5
-        rows.append(dict(n=n, n_total=n * n_tanks, F_att_N=F_att, ratio=ratio,
+        m_all = sum(k * n * ctx.tank_attachment_mass(m, n) for _, k, m in groups)     # steps 3-5
+        rows.append(dict(n=n, n_total=n * n_tanks, F_att_N=F_att, ratio=F_att / F_wp4,
                          m_one_kg=ctx.tank_attachment_mass(m_max, n), m_all_kg=m_all))
     best = min(rows, key=lambda r: (r["m_all_kg"], r["n"]))
     return best, rows
@@ -202,15 +220,22 @@ def fastener_mass(fd: dict[str, float], grip: float, fmat: Material) -> float:
     return v * fmat["density"]
 
 
-def size_L_bracket(F_vec: Sequence[float], t_wall: float, wall: Material, ctx: Context) -> Result:
+def size_L_bracket(F_vec: Sequence[float], t_wall: float, wall: Optional[Material], ctx: Context) -> Result:
     """Lightest L-bracket (+ bolts + local wall doubler) for a limit load F_vec = (Fx, Fy, Fz),
     WP5 frame (y = radial, pulling the bracket off the shell wall).
+    wall = None: the bracket joins two sandwich panels (closing panel to deck). Sandwich failure is
+    ignored (brief 5.1), so only the bracket and its bolts are checked; t_wall = sandwich thickness.
 
     Model (document as an assumption):
-      in-plane load F_ip = sqrt(Fx^2 + Fz^2) acts on the panel leg at leg_length from
-      the bolt line -> bending at the corner: sigma = 6 F_ip a / (b t^2) + Fy / (b t)
+      in-plane load F_ip = sqrt(Fx^2 + Fz^2) acts on the panel leg at a = leg_length from the
+      corner; the radial load Fy acts at the corner, e = bolt_arm from the wall bolt line.
+      Worst sign (both bend the wall leg the same way): M = F_ip a + Fy e at the bolt line
+      bracket yield on the net section (bolt holes removed, like the WP4 lugs), b_n = b - n d_hole:
+      sigma = 6 M / (b_n t^2) + Fy / (b_n t)
       bolt shear (bearing) = F_ip / n_bolts
-      bolt tension (pull-through) = Fy / n + prying F_ip a / (n * bolt_arm)
+      bolt tension (pull-through) = Fy / n + prying M / (n e): the wall leg presses on the wall
+      at a distance e from the bolts, so it is 2 e long (e to the corner, e to the free edge)
+      each bolt clamps the bracket leg + the part under it: shell wall or sandwich panel
       bolt itself: tension P_pull and shear P_bear on the minor-diameter area
       A = pi/4 d3^2, interaction sqrt((sigma/Fty)^2 + (tau/F_sy)^2) <= 1
     All checks use the WP4 load factor ctx.SF. If the shell wall fails, the wall is
@@ -221,14 +246,15 @@ def size_L_bracket(F_vec: Sequence[float], t_wall: float, wall: Material, ctx: C
     bm, fm = ctx.mats[la["material"]], ctx.mats[la["fastener_material"]]
     Fx, Fy, Fz = (abs(f) for f in F_vec)
     F_ip = math.hypot(Fx, Fz)
-    a = la["leg_length_m"]
+    a, e = la["leg_length_m"], la["bolt_arm_m"]
+    M, L_wall, t_sw = F_ip * a + Fy * e, 2 * e, sandwich_thickness(ctx)
     walls = [t_wall]
-    if lr["enabled"]:
+    if wall and lr["enabled"]:
         walls += [w for w in expand({"min": t_wall + lr["step_m"], "max": lr["max_m"], "step": lr["step_m"]})]
     best: Optional[Result] = None
     for nb in expand(la["n_bolts_per_leg"]):
         P_bear = F_ip / nb
-        P_pull = Fy / nb + F_ip * a / (nb * la["bolt_arm_m"])
+        P_pull = Fy / nb + M / (nb * e)
         for size in la["fastener_sizes"]:
             fd = fastener_dims(size, ctx)
             d, hole = fd["d"], fd["hole"]
@@ -240,6 +266,9 @@ def size_L_bracket(F_vec: Sequence[float], t_wall: float, wall: Material, ctx: C
             # thinnest wall (nominal or locally reinforced) that passes under this bolt
             tw = None
             for t_try in walls:
+                if wall is None:
+                    tw, MS_bw, MS_pw = t_try, math.inf, math.inf
+                    break
                 MS_bw = ctx.F_bry(wall) / (ctx.SF * P_bear / (d * t_try)) - 1
                 MS_pw = pull_through_MS(P_pull, t_try, fd["Dfo_nut"], hole, wall, ctx)
                 if MS_bw >= 0 and MS_pw >= 0:
@@ -251,17 +280,18 @@ def size_L_bracket(F_vec: Sequence[float], t_wall: float, wall: Material, ctx: C
             for b in expand(la["b_m"]):
                 if b < b_min - 1e-12:
                     continue
+                b_net = b - nb * hole
                 for t in expand(la["t_m"]):
-                    sig = ctx.SF * (6 * F_ip * a / (b * t ** 2) + Fy / (b * t))
+                    sig = ctx.SF * (6 * M / (b_net * t ** 2) + Fy / (b_net * t))
                     MS_bend = ctx.strength(bm) / sig - 1
                     MS_bb = ctx.F_bry(bm) / (ctx.SF * P_bear / (d * t)) - 1
                     MS_pb = pull_through_MS(P_pull, t, fd["Dfo_head"], hole, bm, ctx)
                     if min(MS_bend, MS_bb, MS_pb) < 0:
                         continue
-                    m_br = 2 * a * b * t * bm["density"]
-                    m_b = 2 * nb * fastener_mass(fd, t + tw, fm)
-                    pad = (b + lr["pad_margin_m"]) * (a + lr["pad_margin_m"])
-                    m_pad = (tw - t_wall) * pad * wall["density"]
+                    m_br = (a + L_wall) * b * t * bm["density"]
+                    m_b = nb * (fastener_mass(fd, t + tw, fm) + fastener_mass(fd, t + t_sw, fm))
+                    pad = (b + lr["pad_margin_m"]) * (L_wall + lr["pad_margin_m"])
+                    m_pad = (tw - t_wall) * pad * wall["density"] if wall else 0.0
                     total = m_br + m_b + m_pad
                     if best is None or total < best["mass_kg"]:
                         best = dict(size=size, n_bolts_per_leg=nb, b_m=b, t_m=t, t_wall_local_m=tw,
@@ -270,7 +300,7 @@ def size_L_bracket(F_vec: Sequence[float], t_wall: float, wall: Material, ctx: C
                                     MS_bear_wall=MS_bw, MS_pull_wall=MS_pw, MS_bolt=MS_bolt)
                     break                                       # thicker t only adds mass
     if best is None:
-        raise RuntimeError(f"no L-bracket found for F = {F_vec} N on a {t_wall*1e3:.2f} mm wall "
+        raise RuntimeError(f"no L-bracket found for F = {F_vec} N on a {t_wall*1e3:.2f} mm {'wall' if wall else 'sandwich'} "
                            f"- widen l_attachments ranges, fastener_sizes or local_reinforcement.max_m")
     return best
 
@@ -297,10 +327,13 @@ def shell_loads(R: float, L: float, t_wall: float, wall: Material, ctx: Context)
     cp = ctx.cfg["closing_panels"]
     m_brackets = 0.0
     closing_rows = []
-    for c in cp["list"]:
+    sized: dict[tuple[float, float, float], Result] = {}      # equal panels have equal brackets
+    for c in closing_panels(ctx):
         m_c, n = closing[c["name"]], cp["n_att_each"]
         F = att_load(m_c, n)
-        br = size_L_bracket(F, t_wall, wall, ctx)
+        if F not in sized:                                    # attached to the decks, not to the shell
+            sized[F] = size_L_bracket(F, sandwich_thickness(ctx), None, ctx)
+        br = sized[F]
         m_brackets += n * br["mass_kg"]
         closing_rows.append(dict(name=c["name"], mass_kg=m_c, n_att=n, F_att_N=F, bracket=br))
         for p in c["carried_by"]:
@@ -403,11 +436,12 @@ def validate(R: float, L: float, ctx: Context, pressurised: bool = False) -> lis
     for c in ctx.components():
         if c["panel"] not in names:
             w.append(f"component '{c['name']}' sits on unknown panel '{c['panel']}'")
-    for c in ctx.cfg["closing_panels"]["list"]:
-        w += [f"closing panel '{c['name']}' carried by unknown '{n}'" for n in c["carried_by"] if n not in names]
     for p in ctx.panels():
         if not 0 <= p["z_m"] <= L:
             w.append(f"panel '{p['name']}' at z = {p['z_m']} m is outside the shell (L = {L:.2f} m)")
+        if min(p["width_m"], p["depth_m"]) <= 2 * R:
+            w.append(f"panel '{p['name']}' ({p['width_m']} x {p['depth_m']} m) is not larger than the shell "
+                     f"diameter {2 * R:.3f} m: the shell does not fit through it")
         lo, hi = ctx.cfg["bounds"]["n_att_per_panel"]
         if not lo <= p["n_att"] <= hi:
             w.append(f"panel '{p['name']}': n_att = {p['n_att']} outside bounds [{lo}, {hi}]")
@@ -803,7 +837,8 @@ def print_summary(res: Result, ctx: Context) -> None:
     for w in all_warnings(res):
         print(f"  WARNING: {w}")
     print(f"\nFixed (non-WP5) mass {res['fixed_mass_kg']:.1f} kg | sandwich {res['sandwich_kg_m2']:.3f} kg/m2 | "
-          f"tank attachments: {res['tank_best']['n_total']} x max {res['tank_best']['m_one_kg']*1e3:.1f} g")
+          f"tank attachments: {res['tank_best']['n_total']} x max {res['tank_best']['m_one_kg']*1e3:.1f} g, "
+          f"{res['tank_best']['m_all_kg']:.2f} kg in total")
     if res.get("tanks"):
         ts, fit = res["tanks"]["set"], res["tanks"]["fit"]
         print(f"\nPropellant tanks inside the shell (R = {ctx.cfg['shell']['R_m']:.3f} m, L = {ctx.cfg['shell']['L_m']:.3f} m): "
@@ -914,7 +949,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ts = ctx.tank_set()
         fit = wt.fit_check(ts, base["t1_m"], s["L_m"], ctx)
         res["tanks"] = dict(set=ts, options=tank_rows, fit=fit, factors=wt.launch_factors(ctx))
-        res["validation"] += wt.deck_clashes(ts, ctx)
         if not fit["ok"]:
             res["validation"].append("the tanks do NOT fit inside the sized shell - check propellant_tanks.layout")
         bad = [f for f, o in ts["tanks"].items() if o["MS_min"] < -1e-9]

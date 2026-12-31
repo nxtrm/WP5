@@ -226,6 +226,74 @@ def test_sandwich_mass(ctx):
     assert s["n_layers_per_face"] == 2
 
 
+def test_transverse_panel_is_a_rectangle_with_a_hole_for_the_shell(ctx):
+    p = ctx.panels()[0]
+    q = T.sandwich_mass_per_m2(ctx)
+    for R in (0.4685, 0.597):
+        assert T.panel_masses(R, ctx)[0][p["name"]] == pytest.approx(q * (p["width_m"] * p["depth_m"] - math.pi * R**2))
+
+
+def test_shell_wider_than_a_deck_is_flagged(cfg):
+    c = copy.deepcopy(cfg)
+    c["transverse_panels"]["list"][0].update(width_m=1.0, depth_m=2.0)
+    assert any("does not fit through" in w for w in T.validate(0.597, 1.6, C.Context(c)))
+    assert not any("does not fit through" in w for w in T.validate(0.4685, 1.6, C.Context(c)))
+
+
+def test_transverse_panel_needs_outer_dimensions(tmp_path):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    del d["transverse_panels"]["list"][0]["width_m"]
+    open(p, "w").write(json.dumps(d))
+    with pytest.raises(SystemExit, match="width_m and depth_m"):
+        C.load_config(p)
+
+
+def test_closing_panels_follow_from_the_decks(cfg):
+    c = copy.deepcopy(cfg)
+    for p, (z, w, d) in zip(c["transverse_panels"]["list"], ((1.5, 1.6, 1.8), (0.9, 1.6, 1.8), (0.2, 1.6, 1.8))):
+        p.update(z_m=z, width_m=w, depth_m=d)
+    c["closing_panels"]["closed_sides"] = ["+x", "+y"]
+    ps = T.closing_panels(C.Context(c))
+    assert len(ps) == 4
+    assert sum(p["area_m2"] for p in ps) == pytest.approx((1.8 + 1.6) * 1.3)        # +x: depth, +y: width
+    c["closing_panels"]["closed_sides"] = []
+    assert T.closing_panels(C.Context(c)) == []
+
+
+def test_bad_closed_sides_stop(tmp_path):
+    p = write_design(tmp_path)
+    d = json.loads(open(p).read())
+    d["closing_panels"]["closed_sides"] = ["left"]
+    open(p, "w").write(json.dumps(d))
+    with pytest.raises(SystemExit, match="closed_sides"):
+        C.load_config(p)
+
+
+def test_closing_brackets_do_not_depend_on_the_shell_wall(cfg):
+    ctx = C.Context(cfg)
+    a, b = (T.shell_loads(0.4685, 1.6, t, ctx.mats["Al7075-T73"], ctx)["closing"][0]["bracket"] for t in (1e-3, 3e-3))
+    assert a == b and a["doubler_kg"] == 0
+
+
+def test_bracket_yield_and_bolt_mass_hand_calculation(ctx):
+    Fx, Fy, Fz = 600.0, 1200.0, 2000.0
+    la, t_wall = ctx.cfg["l_attachments"], 1e-3
+    br = T.size_L_bracket((Fx, Fy, Fz), t_wall, ctx.mats["Al7075-T73"], ctx)
+    M = math.hypot(Fx, Fz) * la["leg_length_m"] + Fy * la["bolt_arm_m"]
+    fd, fm = T.fastener_dims(br["size"], ctx), ctx.mats[la["fastener_material"]]
+    b_net = br["b_m"] - br["n_bolts_per_leg"] * fd["hole"]                             # holes at the bolt line
+    sig = ctx.SF * (6 * M / (b_net * br["t_m"]**2) + Fy / (b_net * br["t_m"]))
+    assert br["MS_bend"] == pytest.approx(ctx.mats[la["material"]]["Fty"] / sig - 1)
+    grips = (br["t_m"] + br["t_wall_local_m"], br["t_m"] + 0.015 + 4 * 0.19805e-3)     # wall leg, panel leg
+    assert br["bolts_kg"] == pytest.approx(br["n_bolts_per_leg"] * sum(T.fastener_mass(fd, g, fm) for g in grips))
+
+
+def test_tank_attachment_mass_increases_with_load(cfg):
+    ctx = C.Context(cfg)
+    assert ctx.tank_attachment_mass(200.0, 4) > ctx.tank_attachment_mass(100.0, 4)
+
+
 # --------------------------------------------------------------------------- sizing
 
 def test_bracket_passes_every_check_including_bolt(ctx):
@@ -253,7 +321,8 @@ def test_buckling_drives_when_gauge_is_thin(cfg):
     c = copy.deepcopy(cfg)
     c["shell"]["t_min_gauge_m"] = 2e-4
     c["launcher"]["n_axial_g"] = 12.0
-    c["l_attachments"]["fastener_sizes"] += ["M8"]       # 12 g x WP4 factor 2.588 needs bigger bolts
+    c["l_attachments"]["fastener_sizes"] += ["M8", "M10"]  # 12 g x WP4 factor 2.588 needs bigger bolts
+    c["l_attachments"]["b_m"]["max"] = 0.080                 # and a wider bracket: 4 holes at the bolt line
     r = T.converge("Al7075-T73", False, C.Context(c))
     assert r["driver"] == "buckling" and r["converged"]
     assert 0 <= r["buckling"]["MS_shell"] < 0.1          # thinnest passing step

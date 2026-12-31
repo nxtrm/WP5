@@ -315,16 +315,6 @@ def tank_places(ts: Result, ctx) -> list[Result]:
     return out
 
 
-def section_radius(place: Result, z: float) -> float:
-    """Outer radius of a tank cut by the plane at height z (0 = the plane misses the tank)."""
-    o = place["tank"]
-    rd, s = o["r_in_m"] + o["t_dome_m"], z - place["z0"]
-    if not 0 < s < o["H_out_m"]:
-        return 0.0
-    d = rd - s if s < rd else max(0.0, s - rd - o["L_cyl_m"])       # height from the dome's base
-    return o["r_out_m"] if d == 0 else math.sqrt(max(rd ** 2 - d ** 2, 0.0))
-
-
 def fit_check(ts: Result, t1: float, L: float, ctx) -> Result:
     """Independent check of the final design: smallest clearance to the shell wall (with its real
     thickness t1), between tanks and at the shell ends."""
@@ -344,14 +334,3 @@ def fit_check(ts: Result, t1: float, L: float, ctx) -> Result:
     com = [sum(p["tank"]["m_loaded_kg"] * p[k] for p in pl) / sum(p["tank"]["m_loaded_kg"] for p in pl) for k in "xy"]
     return dict(wall_m=wall, ends_m=ends, between_m=between, com_offset_m=math.hypot(*com),
                 ok=wall > 0 and ends >= -1e-9 and between > 0)
-
-
-def deck_clashes(ts: Result, ctx) -> list[str]:
-    """Transverse panels whose cut-out is smaller than the tanks passing through them."""
-    out = []
-    for p in ctx.panels():
-        area = sum(section_radius(q, p["z_m"]) ** 2 for q in tank_places(ts, ctx)) / ts["R_m"] ** 2
-        if area > p["cutout_fraction"]:
-            out.append(f"panel '{p['name']}' at z = {p['z_m']:.2f} m cuts through the tanks: they fill {area:.0%} of the "
-                       f"section, the cut-out is {p['cutout_fraction']:.0%} - move the deck between two tiers")
-    return out

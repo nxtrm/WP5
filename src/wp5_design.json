@@ -219,21 +219,20 @@
   },
 
   "transverse_panels": {
-    "_note": "PLACEHOLDER layout (5.1). Discs inside the shell, z from the adapter end.",
+    "_note": "PLACEHOLDER layout (5.1). Rectangular panels AROUND the shell, which passes through a circular hole of radius R: area = width x depth - pi R^2. z from the adapter end.",
+    "_size_note": "PLACEHOLDER: width_m = depth_m = 1.56 m = 2 x the 0.78 m bus radius WP4 used for LC3 (from WP2). A shell with 2 R >= width or depth does not fit through the deck, so that adapter is infeasible.",
     "list": [
-    {"name": "T1 top deck",    "z_m": 1.50, "cutout_fraction": 0.10, "n_att": 6},
-    {"name": "T2 middle deck", "z_m": 0.90, "cutout_fraction": 0.30, "n_att": 6},
-    {"name": "T3 bottom deck", "z_m": 0.20, "cutout_fraction": 0.20, "n_att": 8}
+    {"name": "T1 top deck",    "z_m": 1.50, "width_m": 1.56, "depth_m": 1.56, "n_att": 6},
+    {"name": "T2 middle deck", "z_m": 0.90, "width_m": 1.56, "depth_m": 1.56, "n_att": 6},
+    {"name": "T3 bottom deck", "z_m": 0.20, "width_m": 1.56, "depth_m": 1.56, "n_att": 8}
     ]
   },
 
   "closing_panels": {
-    "_note": "PLACEHOLDER. Mass (+ its L-brackets) shared equally by the transverse panels in 'carried_by'.",
-    "n_att_each": 4,
-    "list": [
-      {"name": "C1", "area_m2": 0.8, "carried_by": ["T1 top deck", "T2 middle deck"]},
-      {"name": "C2", "area_m2": 0.8, "carried_by": ["T2 middle deck", "T3 bottom deck"]}
-    ]
+    "_note": "One panel per closed side between each pair of neighbouring decks: area = deck width (or depth) x distance between the decks. It is attached to those two decks with n_att_each L-brackets in total; its mass (+ brackets) is shared equally by them.",
+    "closed_sides": ["+x", "-x", "+y", "-y"],
+    "_sides_note": "PLACEHOLDER: all four sides closed. Remove a side that stays open. +-x panels span the deck depth, +-y panels the deck width.",
+    "n_att_each": 4
   },
 
   "components": {
@@ -251,17 +250,16 @@
   },
 
   "tank_attachments": {
-    "_note": "5.4 steps 1-5, all LIMIT loads (WP4 resultant must also be a limit load - confirm with WP4). The brief's step 3 ratio (F_WP4 / F_att) makes a bigger load give a lighter part; the code uses F_att / F_WP4 unless use_brief_ratio_literally = true. Ask the TA.",
+    "_note": "5.4 steps 1-5, all LIMIT loads (WP4 resultant must also be a limit load - confirm with WP4). Step 3 uses F_att / F_WP4, the inverse of the brief's F_WP4 / F_att, because a bigger load must give a heavier part. Justify this in the report.",
     "n_options": [4, 6, 8, 12],
     "_n_options_note": "Attachments PER TANK when the tanks are sized (volume.source = 'tanks'), else for all tanks together.",
-    "use_brief_ratio_literally": false,
     "min_mass_per_attachment_kg": 0.005,
     "fixed_mass_per_attachment_kg": 0.012,
     "_fixed_note": "Bolts + base plate needed regardless of load. Without it, linear scaling gives the same total mass for every n and the trade-off cannot choose."
   },
 
   "l_attachments": {
-    "_note": "5.5: metallic L-brackets, yield design. Checks: bracket bending, bearing + pull-through on bracket and shell wall, bolt tension/shear interaction on the minor-diameter area d3. Fastener catalogue, head type and pull-through options come from WP4.",
+    "_note": "5.5: metallic L-brackets, yield design. leg_length_m = corner to the load on the panel leg; bolt_arm_m = corner to the wall bolt line and bolt line to the free edge (wall leg = 2 x bolt_arm_m). Checks: bracket bending at the bolt line on the net section, holes removed (in-plane load x leg_length + radial load x bolt_arm), bearing + pull-through on bracket and shell wall, bolt tension/shear interaction on the minor-diameter area d3. Fastener catalogue, head type and pull-through options come from WP4.",
     "material": "Al7075-T6",
     "fastener_material": "A2-70",
     "fastener_sizes": ["M3", "M4", "M5", "M6"],

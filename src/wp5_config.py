@@ -233,6 +233,23 @@ def load_config(path: str) -> Config:
             problems.append(f"shell.{key} = {sh[key]} m is outside bounds.{key} {bnd[key]}")
     if sh["t_min_gauge_m"] > bnd["t1_m"][1]:
         problems.append(f"shell.t_min_gauge_m = {sh['t_min_gauge_m']} m is above bounds.t1_m {bnd['t1_m']}")
+    # 5.1: transverse panels = rectangles around the shell
+    for p in cfg["transverse_panels"]["list"]:
+        size = [p.get("width_m"), p.get("depth_m")]
+        if not all(isinstance(x, (int, float)) and x > 0 for x in size):
+            problems.append(f"transverse panel '{p['name']}' needs width_m and depth_m > 0")
+        elif math.hypot(*size) > cfg["launcher"]["fairing_diameter_m"]:
+            warnings.append(f"panel '{p['name']}': diagonal {math.hypot(*size):.2f} m is larger than the fairing diameter")
+    z = [p["z_m"] for p in cfg["transverse_panels"]["list"]]
+    if len(set(z)) != len(z):
+        problems.append("transverse_panels: every deck needs its own z_m")
+    # 5.1/5.4: closing panels follow from the decks and the closed sides
+    cp = cfg["closing_panels"]
+    if "list" in cp:
+        problems.append("closing_panels.list is no longer used: give closing_panels.closed_sides")
+    sides = cp.get("closed_sides")
+    if not isinstance(sides, list) or len(set(sides)) != len(sides) or not set(sides) <= {"+x", "-x", "+y", "-y"}:
+        problems.append("closing_panels.closed_sides must be a list with '+x', '-x', '+y' and / or '-y', each at most once")
     gs, vol = cfg["geometry_sweep"], cfg["volume"]
     if "materials" in gs:
         problems.append("geometry_sweep.materials is no longer used: the sweep runs every shell.materials entry")
@@ -362,11 +379,11 @@ class Context:
         return [("all tanks", 1, self.tank_mass() + self.propellant_mass())]
 
     def tank_attachment_mass(self, m_loaded: float, n: int) -> float:
-        """Brief 5.4 steps 2-4: mass of one of n attachments that carry a loaded tank."""
+        """Brief 5.4 steps 2-4: mass of one of n attachments that carry a loaded tank.
+        Step 3 uses F_att / F_WP4 (inverse of the brief): a bigger load must give a heavier part."""
         ta = self.cfg["tank_attachments"]
         F_att = m_loaded * g0 * math.hypot(self.n_axial, self.n_lateral) / n                  # step 2
-        F_wp4 = self.wp4["resultant_N"]
-        ratio = F_wp4 / F_att if ta["use_brief_ratio_literally"] else F_att / F_wp4           # step 3
+        ratio = F_att / self.wp4["resultant_N"]                                               # step 3
         return (max(self.wp4["mass_per_fitting_kg"] * ratio, ta["min_mass_per_attachment_kg"])  # step 4
                 + ta["fixed_mass_per_attachment_kg"])
 
